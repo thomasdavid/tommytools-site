@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sledge Studio — Tommy Tools</title>
-<meta name="description" content="Control a Studiologic Sledge synth from Chrome: pick presets, read their names and play MIDI files split across two sounds.">
+<meta name="description" content="Control a Studiologic Sledge synth from Chrome: pick presets, read their names and play MIDI files on one sound or split across two.">
 <link rel="icon" type="image/png" href="/611e7a94-79a0-4794-a9b9-d9aaa719858f.png">
 <style>
   :root{--bg:#121418;--panel:#1b1e25;--line:#2b2f39;--text:#e9eaee;--mute:#9aa1ad;--acc:#f2b33d;--lo:#4aa3ff;--up:#ff6b5e;--ok:#3ecf8e}
@@ -46,6 +46,11 @@
   .rolebtns button.sel.lower{background:var(--lo);color:#001}
   .rolebtns button.sel.upper{background:var(--up);color:#100}
   .rolebtns button.sel.off{background:#444}
+  .rolebtns button.sel.on{background:var(--acc);color:#1a1300}
+  #tabs{display:flex;gap:6px;padding:14px 22px 0;max-width:1300px}
+  #tabs button{border-radius:10px 10px 0 0;padding:11px 18px;background:#1b1e25;border:1px solid var(--line);border-bottom:0;color:var(--mute)}
+  #tabs button.active{background:var(--panel);color:var(--text);box-shadow:inset 0 3px 0 var(--acc)}
+  .hide{display:none!important}
   .bar{position:relative;height:10px;background:#0f1115;border-radius:5px;min-width:160px}
   .bar i{position:absolute;top:0;bottom:0;border-radius:5px}
   .bar .split{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--acc)}
@@ -66,6 +71,7 @@
   <div id="conn"><span class="dot" id="dot"></span><span id="connText">Not connected</span><button class="primary" id="btnConnect">Connect</button></div>
 </header>
 <div id="nomidi">This browser can't talk to MIDI devices. Open this page in Chrome or Edge on a computer, with the Sledge connected by USB.</div>
+<nav id="tabs"><button id="tabSingle" class="active">Single instrument</button><button id="tabSplit">Split keyboard</button></nav>
 <main>
   <div style="display:flex;flex-direction:column;gap:18px">
     <section>
@@ -80,16 +86,16 @@
         <button id="btnPrev" disabled>◀</button><button id="btnNext" disabled>▶</button>
         <button id="btnScan" disabled>Scan all names</button>
       </div>
+      <div class="row"><span class="muted">MIDI channel</span><select id="chan"></select></div>
       <div class="muted" id="scanStatus"></div>
       <input id="filter" placeholder="Filter names…">
       <div id="presetList"></div>
     </section>
-    <section>
+    <section id="splitSection" class="hide">
       <h2>Split</h2>
       <div class="row"><span class="muted" style="width:92px">Split preset</span><input type="number" id="splitPreset" min="1" max="999" placeholder="e.g. 900"><button id="btnSplitSel" disabled>Select</button></div>
       <div class="row"><span class="muted" style="width:92px">Split note</span><select id="splitNote"></select><button id="btnLearn" disabled title="Press a key on the Sledge to set the split point">Learn</button></div>
       <div class="muted">Build the split on the Sledge (hold the split key, type the upper sound's number), store it, then enter that preset number here. Lower part plays below the split note, upper part from it upwards.</div>
-      <div class="row" style="margin-top:10px"><span class="muted" style="width:92px">MIDI channel</span><select id="chan"></select></div>
     </section>
   </div>
   <div style="display:flex;flex-direction:column;gap:18px">
@@ -99,8 +105,9 @@
       <input type="file" id="file" accept=".mid,.midi,audio/midi" style="display:none">
       <div id="songInfo" class="muted" style="margin-top:10px"></div>
       <div class="legend" id="legend" style="display:none"><span class="l">Lower sound</span><span class="u">Upper sound</span><span>│ split point</span></div>
+      <div class="muted" id="modeHint" style="margin-top:6px"></div>
       <table id="parts" style="display:none">
-        <thead><tr><th>Part</th><th>Notes</th><th>Play on</th><th>Octave</th><th>Range</th></tr></thead>
+        <thead><tr><th>Part</th><th>Notes</th><th>Play</th><th>Octave</th><th>Range</th></tr></thead>
         <tbody></tbody>
       </table>
       <div id="transport">
@@ -226,7 +233,9 @@ const $ = id => document.getElementById(id);
 const NOTE = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 const nname = n => NOTE[n % 12] + (Math.floor(n / 12) - 1);
 let acc = null, out = null, inp = null, chan = 7;
-let smf = null, parts = [], cfg = {}, presetNames = [];
+let smf = null, parts = [], presetNames = [];
+let mode = 'single'; const cfgs = { single: {}, split: {} };
+const cfgOf = () => cfgs[mode];
 let play = null; // {timer, ev, start, k, len, loop}
 const log = t => { const l = $('log'); l.textContent = (new Date().toLocaleTimeString() + '  ' + t + '\n' + l.textContent).slice(0, 2000); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -235,7 +244,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 for (let n = 36; n <= 96; n++) { const o = document.createElement('option'); o.value = n; o.textContent = nname(n) + '  (' + n + ')'; if (n === 60) o.selected = true; $('splitNote').append(o); }
 for (let c = 0; c < 16; c++) { const o = document.createElement('option'); o.value = c; o.textContent = 'Channel ' + (c + 1); if (c === 7) o.selected = true; $('chan').append(o); }
 $('chan').onchange = () => { chan = +$('chan').value; };
-$('splitNote').onchange = () => { for (const p of parts) { if (cfg[p.id].role !== 'off') cfg[p.id].shift = autoShift(p, cfg[p.id].role, split()); } renderParts(); };
+$('splitNote').onchange = () => { for (const p of parts) { const c = cfgs.split[p.id]; if (c && c.role !== 'off') c.shift = autoShift(p, c.role, split()); } renderParts(); if (play) restartAtPosition(); };
 const split = () => +$('splitNote').value;
 if (!navigator.requestMIDIAccess) { $('nomidi').style.display = 'block'; $('btnConnect').disabled = true; }
 
@@ -328,14 +337,17 @@ async function loadFile(f) {
   try {
     stop();
     smf = parseSMF(new Uint8Array(await f.arrayBuffer()));
-    parts = songParts(smf); cfg = {};
-    // default roles: drums off; lowest-sounding melodic part -> lower; others -> upper
+    parts = songParts(smf); cfgs.single = {}; cfgs.split = {};
     const mel = parts.filter(p => !p.drum && p.count > 2);
     const med = p => (p.lo + p.hi) / 2;
     const lowest = mel.slice().sort((a, b) => med(a) - med(b))[0];
     for (const p of parts) {
-      const role = p.drum || p.count <= 2 ? 'off' : (mel.length === 1 ? 'upper' : (p === lowest || med(p) < 48 ? 'lower' : 'upper'));
-      cfg[p.id] = { role, shift: role === 'off' ? 0 : autoShift(p, role, split()) };
+      const melodic = !p.drum && p.count > 2;
+      // single instrument: every melodic part on, drums off, no octave changes
+      cfgs.single[p.id] = { role: melodic ? 'on' : 'off', shift: 0 };
+      // split keyboard: lowest-sounding part -> lower, others -> upper, shifted to their side
+      const role = !melodic ? 'off' : (mel.length === 1 ? 'upper' : (p === lowest || med(p) < 48 ? 'lower' : 'upper'));
+      cfgs.split[p.id] = { role, shift: role === 'off' ? 0 : autoShift(p, role, split()) };
     }
     const dur = tickToMsFn(smf)(Math.max(0, ...smf.tracks.flatMap(t => t.events.map(e => e.tick)))) / 1000;
     $('songInfo').textContent = f.name + ' · ' + parts.length + ' parts · ' + Math.floor(dur / 60) + ':' + String(Math.round(dur % 60)).padStart(2, '0');
@@ -347,16 +359,19 @@ async function loadFile(f) {
 
 function renderParts() {
   const tb = $('parts').querySelector('tbody'); tb.innerHTML = '';
-  $('parts').style.display = parts.length ? '' : 'none'; $('legend').style.display = parts.length ? '' : 'none';
+  const cfg = cfgOf();
+  $('parts').style.display = parts.length ? '' : 'none'; $('legend').style.display = parts.length && mode === 'split' ? '' : 'none';
+  $('modeHint').textContent = !parts.length ? '' : mode === 'single' ? 'All parts play on the current preset. Turn parts on or off, or move them by octaves.' : 'Lower parts play on the split’s lower sound, upper parts on its upper sound.';
   const sp = split(), pct = n => ((n - 21) / (108 - 21) * 100);
   for (const p of parts) {
     const c = cfg[p.id]; const tr = document.createElement('tr');
     const name = document.createElement('td'); name.textContent = p.label + (p.drum ? ' (drums)' : '');
     const cnt = document.createElement('td'); cnt.textContent = p.count; cnt.className = 'muted';
     const roles = document.createElement('td'); const rb = document.createElement('div'); rb.className = 'rolebtns';
-    for (const [r, lbl] of [['lower','Lower'],['upper','Upper'],['off','Off']]) {
+    const choices = mode === 'single' ? [['on','On'],['off','Off']] : [['lower','Lower'],['upper','Upper'],['off','Off']];
+    for (const [r, lbl] of choices) {
       const b = document.createElement('button'); b.textContent = lbl; b.className = (c.role === r ? 'sel ' : '') + r;
-      b.onclick = () => { c.role = r; c.shift = r === 'off' ? 0 : autoShift(p, r, sp); renderParts(); if (play) restartAtPosition(); };
+      b.onclick = () => { c.role = r; c.shift = (r === 'off' || r === 'on') ? c.shift : autoShift(p, r, sp); renderParts(); if (play) restartAtPosition(); };
       rb.append(b);
     }
     roles.append(rb);
@@ -367,16 +382,16 @@ function renderParts() {
     sd.append(minus, val, plus); sh.append(sd);
     const rg = document.createElement('td'); const bar = document.createElement('div'); bar.className = 'bar';
     if (c.role !== 'off') { const i = document.createElement('i'); const lo = p.lo + c.shift, hi = p.hi + c.shift;
-      i.style.left = pct(lo) + '%'; i.style.width = Math.max(1, pct(hi) - pct(lo)) + '%'; i.style.background = c.role === 'lower' ? 'var(--lo)' : 'var(--up)'; bar.append(i);
+      i.style.left = pct(lo) + '%'; i.style.width = Math.max(1, pct(hi) - pct(lo)) + '%'; i.style.background = c.role === 'lower' ? 'var(--lo)' : c.role === 'upper' ? 'var(--up)' : 'var(--acc)'; bar.append(i);
       rg.title = nname(Math.max(0, lo)) + ' – ' + nname(Math.min(127, hi)); }
-    const s = document.createElement('div'); s.className = 'split'; s.style.left = pct(sp) + '%'; bar.append(s); rg.append(bar);
+    if (mode === 'split') { const s = document.createElement('div'); s.className = 'split'; s.style.left = pct(sp) + '%'; bar.append(s); } rg.append(bar);
     if (c.role === 'off') tr.style.opacity = .5;
     tr.append(name, cnt, roles, sh, rg); tb.append(tr);
   }
 }
 
 // ---------- playback ----------
-function events() { const c = Object.assign({}, cfg, { __split: split(), __sustain: $('sustain').checked }); return buildEvents(smf, parts, c, chan); }
+function events() { const c = Object.assign({}, cfgOf(), { __split: split(), __sustain: $('sustain').checked }); return buildEvents(smf, parts, c, chan); }
 function start(fromMs = 0) {
   const ev = events(); if (!ev.length) { log('Nothing to play: all parts are Off.'); return; }
   const len = ev[ev.length - 1][0] + 1200;
@@ -399,6 +414,12 @@ function start(fromMs = 0) {
 function allNotesOff() { if (!out) return; for (let n = 0; n < 128; n++) out.send([0x80 | chan, n, 0]); out.send([0xB0 | chan, 64, 0]); out.send([0xB0 | chan, 123, 0]); }
 function stop() { if (play) { clearInterval(play.timer); play = null; allNotesOff(); } $('btnStop').disabled = true; $('btnPlay').textContent = '▶ Play'; $('pos').textContent = ''; }
 function restartAtPosition() { const pos = play ? ((performance.now() - play.start) % play.len) : 0; clearInterval(play.timer); play = null; allNotesOff(); start(pos); }
+function setMode(m) {
+  mode = m; $('tabSingle').classList.toggle('active', m === 'single'); $('tabSplit').classList.toggle('active', m === 'split');
+  $('splitSection').classList.toggle('hide', m !== 'split'); renderParts(); if (play) restartAtPosition();
+}
+$('tabSingle').onclick = () => setMode('single');
+$('tabSplit').onclick = () => setMode('split');
 $('btnPlay').onclick = () => { stop(); start(0); };
 $('btnStop').onclick = stop;
 $('btnPanic').onclick = () => { stop(); for (let c = 0; c < 16; c++) { out.send([0xB0 | c, 64, 0]); out.send([0xB0 | c, 121, 0]); out.send([0xB0 | c, 123, 0]); out.send([0xB0 | c, 120, 0]); } setTimeout(() => out.send([0xB0 | chan, 7, 100]), 300); log('Panic sent'); };

@@ -51,6 +51,11 @@
   #tabs button{border-radius:10px 10px 0 0;padding:11px 18px;background:#1b1e25;border:1px solid var(--line);border-bottom:0;color:var(--mute)}
   #tabs button.active{background:var(--panel);color:var(--text);box-shadow:inset 0 3px 0 var(--acc)}
   .hide{display:none!important}
+  #rollWrap{margin-top:16px}
+  .rollbar{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+  .rollbar button{padding:4px 11px}
+  #rollTime{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--text);font-size:15px}
+  #roll{width:100%;height:300px;display:block;background:#0c0e12;border:1px solid var(--line);border-radius:10px;cursor:crosshair}
   .bar{position:relative;height:10px;background:#0f1115;border-radius:5px;min-width:160px}
   .bar i{position:absolute;top:0;bottom:0;border-radius:5px}
   .bar .split{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--acc)}
@@ -110,6 +115,10 @@
         <thead><tr><th>Part</th><th>Notes</th><th>Play</th><th>Octave</th><th>Range</th></tr></thead>
         <tbody></tbody>
       </table>
+      <div id="rollWrap" class="hide">
+        <div class="rollbar"><span class="muted">Notes</span><button id="zoomOut" title="Show more time">−</button><button id="zoomIn" title="Show less time">+</button><span class="muted" id="rollHint">Scroll to browse · click to play from there</span><span id="rollTime"></span></div>
+        <canvas id="roll"></canvas>
+      </div>
       <div id="transport">
         <button class="primary" id="btnPlay" disabled>▶ Play</button>
         <button id="btnStop" disabled>■ Stop</button>
@@ -177,7 +186,8 @@ function songParts(smf) {
       const lo = Math.min(...notes.map(e => e.note)), hi = Math.max(...notes.map(e => e.note));
       const prog = (evs.find(e => e.kind === 'prog') || {}).val;
       const label = (tr.name || ('Track ' + (ti + 1))) + (byCh.size > 1 || smf.format === 0 ? ' · ch ' + (ch + 1) : '');
-      parts.push({ id: ti + ':' + ch, label, ch, drum: ch === 9, events: evs, count: notes.length, lo, hi, prog });
+      const drum = ch === 9 || /drum|perc|kick|snare|hat|rim\b|cymbal|\btom|clap|crash|ride/i.test(tr.name || '') || hi < 24;
+      parts.push({ id: ti + ':' + ch, label, ch, drum, events: evs, count: notes.length, lo, hi, prog });
     }
   });
   return parts;
@@ -200,32 +210,72 @@ function autoShift(part, role, split) {
   return 0;
 }
 
-// Build the timed message list: [ms, [status, d1, d2]] on one MIDI channel
+// Build the timed message list: [ms, [status, d1, d2], partIndex] on one MIDI channel.
+// The sustain pedal is NOT sent to the synth (the Sledge 2.5.2 layers repeated notes under
+// the pedal and leaves them hanging). Instead, pedal-held notes are kept sounding here and
+// released when the pedal would have lifted, and a note is always stopped before it is
+// struck again, so voices can never stack up.
 function buildEvents(smf, parts, cfg, outCh) {
-  const toMs = tickToMsFn(smf); const st = outCh & 0x0F; const out = [];
-  for (const p of parts) {
+  const toMs = tickToMsFn(smf); const st = outCh & 0x0F; const raw = [];
+  for (let pi = 0; pi < parts.length; pi++) {
+    const p = parts[pi];
     const role = cfg[p.id] && cfg[p.id].role; if (!role || role === 'off') continue;
     const shift = cfg[p.id].shift || 0;
     for (const e of p.events) {
       const ms = toMs(e.tick);
       if (e.kind === 'on' || e.kind === 'off') {
         let n = e.note + shift; while (n > 127) n -= 12; while (n < 0) n += 12;
-        // fold stray notes onto the correct side of the split
         if (role === 'lower') while (n >= cfg.__split && n - 12 >= 0) n -= 12;
         if (role === 'upper') while (n < cfg.__split && n + 12 <= 127) n += 12;
-        out.push(e.kind === 'on' ? [ms, [0x90 | st, n, e.vel]] : [ms, [0x80 | st, n, 0]]);
+        raw.push(e.kind === 'on' ? { ms, k: 2, n, v: e.vel, pi } : { ms, k: 0, n, pi });
       } else if (e.kind === 'sus' && cfg.__sustain) {
-        out.push([ms, [0xB0 | st, 64, e.val]]);
+        raw.push({ ms, k: 1, down: e.val >= 64, pi });
       }
     }
   }
-  // note-offs before note-ons at the same moment
-  out.sort((a, b) => a[0] - b[0] || ((a[1][0] & 0xF0) === 0x80 ? -1 : 1) - ((b[1][0] & 0xF0) === 0x80 ? -1 : 1));
+  // at the same moment: note-offs, then pedal changes, then note-ons
+  raw.sort((a, b) => a.ms - b.ms || a.k - b.k);
+  const out = [], sounding = new Map(), pedal = new Set(), deferred = new Map(), held = new Map();
+  const heldKey = (pi, n) => pi + ':' + n;
+  const off = (ms, n, pi) => { out.push([ms, [0x80 | st, n, 0], pi]); sounding.delete(n); };
+  for (const r of raw) {
+    if (r.k === 2) {
+      if (sounding.has(r.n)) off(r.ms, r.n, sounding.get(r.n));       // never stack the same pitch
+      out.push([r.ms, [0x90 | st, r.n, r.v], r.pi]); sounding.set(r.n, r.pi);
+      held.set(heldKey(r.pi, r.n), (held.get(heldKey(r.pi, r.n)) || 0) + 1);
+    } else if (r.k === 0) {
+      const hk = heldKey(r.pi, r.n); const c = (held.get(hk) || 0) - 1; if (c > 0) held.set(hk, c); else held.delete(hk);
+      if (pedal.has(r.pi)) { if (!deferred.has(r.pi)) deferred.set(r.pi, new Set()); deferred.get(r.pi).add(r.n); }
+      else if (sounding.get(r.n) === r.pi) off(r.ms, r.n, r.pi);
+    } else {
+      if (r.down) pedal.add(r.pi);
+      else if (pedal.has(r.pi)) {
+        pedal.delete(r.pi);
+        for (const n of deferred.get(r.pi) || []) if (!held.has(heldKey(r.pi, n)) && sounding.get(n) === r.pi) off(r.ms, n, r.pi);
+        deferred.delete(r.pi);
+      }
+    }
+  }
+  const endMs = out.length ? out[out.length - 1][0] : 0;
+  for (const [n, pi] of [...sounding]) off(endMs + 400, n, pi);              // nothing left hanging at the end
   if (out.length) { const t0 = out[0][0]; if (t0 > 500) for (const e of out) e[0] -= t0 - 300; }
   return out;
 }
 
-if (typeof module !== 'undefined') module.exports = { parseSMF, songParts, tickToMsFn, autoShift, buildEvents };
+// Pair note-ons with note-offs into drawable notes: {s, e, n, pi}
+function rollNotes(ev) {
+  const open = new Map(), notes = []; let last = 0;
+  for (const [ms, m, pi] of ev) {
+    last = Math.max(last, ms); const hi = m[0] & 0xF0; if (hi !== 0x90 && hi !== 0x80) continue;
+    const key = m[1] + '|' + pi;
+    if (hi === 0x90 && m[2] > 0) { if (!open.has(key)) open.set(key, []); open.get(key).push(notes.length); notes.push({ s: ms, e: null, n: m[1], pi }); }
+    else { const st = open.get(key); if (st && st.length) notes[st.shift()].e = ms; }
+  }
+  for (const nt of notes) if (nt.e === null || nt.e <= nt.s) nt.e = Math.max(nt.s + 120, nt.e || 0);
+  return { notes, last };
+}
+
+if (typeof module !== 'undefined') module.exports = { parseSMF, songParts, tickToMsFn, autoShift, buildEvents, rollNotes };
 
 </script>
 <script>
@@ -337,7 +387,7 @@ async function loadFile(f) {
   try {
     stop();
     smf = parseSMF(new Uint8Array(await f.arrayBuffer()));
-    parts = songParts(smf); cfgs.single = {}; cfgs.split = {};
+    parts = songParts(smf); cfgs.single = {}; cfgs.split = {}; roll.view = 0;
     const mel = parts.filter(p => !p.drum && p.count > 2);
     const med = p => (p.lo + p.hi) / 2;
     const lowest = mel.slice().sort((a, b) => med(a) - med(b))[0];
@@ -362,7 +412,7 @@ function renderParts() {
   const cfg = cfgOf();
   $('parts').style.display = parts.length ? '' : 'none'; $('legend').style.display = parts.length && mode === 'split' ? '' : 'none';
   $('modeHint').textContent = !parts.length ? '' : mode === 'single' ? 'All parts play on the current preset. Turn parts on or off, or move them by octaves.' : 'Lower parts play on the split’s lower sound, upper parts on its upper sound.';
-  const sp = split(), pct = n => ((n - 21) / (108 - 21) * 100);
+  const sp = split(), pct = n => Math.max(0, Math.min(100, (n - 21) / (108 - 21) * 100));
   for (const p of parts) {
     const c = cfg[p.id]; const tr = document.createElement('tr');
     const name = document.createElement('td'); name.textContent = p.label + (p.drum ? ' (drums)' : '');
@@ -388,6 +438,7 @@ function renderParts() {
     if (c.role === 'off') tr.style.opacity = .5;
     tr.append(name, cnt, roles, sh, rg); tb.append(tr);
   }
+  buildRoll();
 }
 
 // ---------- playback ----------
@@ -409,18 +460,103 @@ function start(fromMs = 0) {
     const p = ((now - st.start) % st.len) / 1000; $('pos').textContent = Math.floor(p / 60) + ':' + String(Math.floor(p % 60)).padStart(2, '0');
   };
   st.timer = setInterval(tick, 100); play = st; tick();
+  if (!roll.raf) roll.raf = requestAnimationFrame(animate);
   $('btnStop').disabled = false; $('btnPlay').textContent = '▶ Restart';
 }
 function allNotesOff() { if (!out) return; for (let n = 0; n < 128; n++) out.send([0x80 | chan, n, 0]); out.send([0xB0 | chan, 64, 0]); out.send([0xB0 | chan, 123, 0]); }
-function stop() { if (play) { clearInterval(play.timer); play = null; allNotesOff(); } $('btnStop').disabled = true; $('btnPlay').textContent = '▶ Play'; $('pos').textContent = ''; }
+function stop() { if (play) { roll.view = Math.max(0, curPos() - roll.win * 0.25); clearInterval(play.timer); play = null; allNotesOff(); } if (roll.raf) { cancelAnimationFrame(roll.raf); roll.raf = 0; } if (smf) drawRoll(null); $('btnStop').disabled = true; $('btnPlay').textContent = '▶ Play'; $('pos').textContent = ''; }
 function restartAtPosition() { const pos = play ? ((performance.now() - play.start) % play.len) : 0; clearInterval(play.timer); play = null; allNotesOff(); start(pos); }
+// ---------- piano roll ----------
+const PAL = ['#f2b33d','#4aa3ff','#ff6b5e','#3ecf8e','#c77dff','#ffd166','#2ec4b6','#ef476f','#7bdff2','#f78c6b','#b5e48c','#e0aaff'];
+const roll = { notes: [], lo: 48, hi: 84, win: 12000, view: 0, len: 0, raf: 0 };
+function partColor(pi) {
+  const c = cfgOf()[parts[pi].id];
+  if (mode === 'split') return c.role === 'lower' ? '#4aa3ff' : '#ff6b5e';
+  return PAL[pi % PAL.length];
+}
+function buildRoll() {
+  if (!smf || !parts.length) { $('rollWrap').classList.add('hide'); return; }
+  const r = rollNotes(events()); roll.notes = r.notes; roll.len = r.last + 1200;
+  $('rollWrap').classList.remove('hide');
+  if (roll.notes.length) {
+    let lo = 127, hi = 0; for (const n of roll.notes) { if (n.n < lo) lo = n.n; if (n.n > hi) hi = n.n; }
+    if (mode === 'split') { lo = Math.min(lo, split() - 1); hi = Math.max(hi, split()); }
+    roll.lo = Math.max(0, lo - 2); roll.hi = Math.min(127, hi + 2);
+    if (roll.hi - roll.lo < 24) { const mid = (roll.hi + roll.lo) / 2; roll.lo = Math.max(0, Math.round(mid - 12)); roll.hi = Math.min(127, roll.lo + 24); }
+  }
+  roll.view = Math.max(0, Math.min(roll.view, Math.max(0, roll.len - roll.win)));
+  drawRoll(play ? curPos() : null);
+}
+const fmt = ms => { const s = Math.max(0, ms) / 1000; return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0') + '.' + Math.floor((s % 1) * 10); };
+function curPos() { return play ? Math.max(0, (performance.now() - play.start)) % play.len : 0; }
+function drawRoll(pos) {
+  const cv = $('roll'); const dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = cv.clientHeight; if (!W) return;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const GUT = 38, TOP = 20, PH = W - GUT, rows = roll.hi - roll.lo + 1, rh = (H - TOP) / rows;
+  const playing = pos !== null && pos !== undefined;
+  const view = playing ? pos - roll.win * 0.25 : roll.view;
+  const X = ms => GUT + (ms - view) / roll.win * PH, Y = n => TOP + (roll.hi - n) * rh;
+  // pitch rows (shade black keys) and C labels
+  for (let n = roll.lo; n <= roll.hi; n++) {
+    const black = [1,3,6,8,10].includes(n % 12);
+    g.fillStyle = black ? '#0a0b0e' : '#10131a'; g.fillRect(GUT, Y(n), PH, rh);
+    if (n % 12 === 0) { g.fillStyle = '#20242d'; g.fillRect(GUT, Y(n) + rh - 1, PH, 1); g.fillStyle = '#7d8594'; g.font = '11px system-ui'; g.fillText(nname(n), 4, Y(n) + rh - 2); }
+  }
+  // split line
+  if (mode === 'split') { const y = Y(split()) + rh; g.fillStyle = '#f2b33d'; g.fillRect(GUT, y - 1, PH, 2); g.fillStyle = '#f2b33d'; g.font = '10px system-ui'; g.fillText('split', GUT + 4, y - 4); }
+  // time grid + ruler
+  const step = roll.win <= 8000 ? 1000 : roll.win <= 20000 ? 2000 : roll.win <= 60000 ? 5000 : 15000;
+  g.fillStyle = '#121418'; g.fillRect(0, 0, W, TOP);
+  for (let ms = Math.floor(Math.max(0, view) / step) * step; ms < view + roll.win; ms += step) {
+    const x = X(ms); if (x < GUT) continue;
+    g.fillStyle = '#1c2029'; g.fillRect(x, TOP, 1, H - TOP);
+    g.fillStyle = '#7d8594'; g.font = '11px system-ui'; const s = ms / 1000; g.fillText(Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'), x + 3, 14);
+  }
+  // loop end marker
+  if (roll.len) { const xe = X(roll.len - 1200); if (xe > GUT && xe < W) { g.fillStyle = '#3a3f4b'; g.fillRect(xe, TOP, 2, H - TOP); } }
+  // notes
+  const t0 = view, t1 = view + roll.win;
+  for (const nt of roll.notes) {
+    if (nt.e < t0 || nt.s > t1 || nt.n < roll.lo || nt.n > roll.hi) continue;
+    const x = Math.max(GUT, X(nt.s)), x2 = X(nt.e), y = Y(nt.n);
+    const active = playing && nt.s <= pos && nt.e > pos;
+    g.fillStyle = partColor(nt.pi); g.globalAlpha = active ? 1 : (playing && nt.e < pos ? 0.45 : 0.8);
+    g.fillRect(x, y + 0.5, Math.max(2, x2 - x - 1), Math.max(2, rh - 1));
+    if (active) { g.globalAlpha = 1; g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.strokeRect(x, y + 0.5, Math.max(2, x2 - x - 1), Math.max(2, rh - 1)); }
+  }
+  g.globalAlpha = 1;
+  // playhead
+  if (playing) { const x = X(pos); g.fillStyle = '#ffffff'; g.fillRect(x - 1, TOP, 2, H - TOP); g.beginPath(); g.moveTo(x - 6, TOP - 6); g.lineTo(x + 6, TOP - 6); g.lineTo(x, TOP + 2); g.fill(); }
+  g.fillStyle = '#0c0e12'; g.fillRect(0, TOP, GUT - 2, 0);
+  $('rollTime').textContent = playing ? fmt(pos) + ' / ' + fmt(roll.len - 1200) : fmt(roll.view) + ' / ' + fmt(roll.len - 1200);
+}
+function animate() { if (!play) { roll.raf = 0; return; } drawRoll(curPos()); roll.raf = requestAnimationFrame(animate); }
+$('roll').addEventListener('wheel', e => {
+  if (play) return; e.preventDefault();
+  const d = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) / 600 * roll.win;
+  roll.view = Math.max(0, Math.min(roll.view + d, Math.max(0, roll.len - roll.win * 0.5))); drawRoll(null);
+}, { passive: false });
+$('roll').addEventListener('click', e => {
+  if (!out) { log('Connect to the Sledge first.'); return; }
+  const r = $('roll').getBoundingClientRect(); const GUT = 38; const x = e.clientX - r.left; if (x < GUT) return;
+  const view = play ? curPos() - roll.win * 0.25 : roll.view;
+  const ms = Math.max(0, Math.min(roll.len - 1300, view + (x - GUT) / (r.width - GUT) * roll.win));
+  if (play) { clearInterval(play.timer); play = null; allNotesOff(); }
+  start(ms);
+});
+$('zoomIn').onclick = () => { roll.win = Math.max(3000, roll.win / 1.5); drawRoll(play ? curPos() : null); };
+$('zoomOut').onclick = () => { roll.win = Math.min(240000, roll.win * 1.5); drawRoll(play ? curPos() : null); };
+window.addEventListener('resize', () => drawRoll(play ? curPos() : null));
+
 function setMode(m) {
   mode = m; $('tabSingle').classList.toggle('active', m === 'single'); $('tabSplit').classList.toggle('active', m === 'split');
   $('splitSection').classList.toggle('hide', m !== 'split'); renderParts(); if (play) restartAtPosition();
 }
 $('tabSingle').onclick = () => setMode('single');
 $('tabSplit').onclick = () => setMode('split');
-$('btnPlay').onclick = () => { stop(); start(0); };
+$('btnPlay').onclick = () => { stop(); roll.view = 0; start(0); };
 $('btnStop').onclick = stop;
 $('btnPanic').onclick = () => { stop(); for (let c = 0; c < 16; c++) { out.send([0xB0 | c, 64, 0]); out.send([0xB0 | c, 121, 0]); out.send([0xB0 | c, 123, 0]); out.send([0xB0 | c, 120, 0]); } setTimeout(() => out.send([0xB0 | chan, 7, 100]), 300); log('Panic sent'); };
 document.addEventListener('visibilitychange', () => { if (document.hidden && play) log('Keep this tab visible during playback: Chrome slows hidden tabs.'); });

@@ -443,29 +443,58 @@ function renderParts() {
 
 // ---------- playback ----------
 function events() { const c = Object.assign({}, cfgOf(), { __split: split(), __sustain: $('sustain').checked }); return buildEvents(smf, parts, c, chan); }
+const LOOK = 600;          // how far ahead notes are handed to the browser (ms)
+let ticker = null;         // worker-based timer: keeps running when the page is busy or hidden
+function startTicker(fn) {
+  stopTicker();
+  const iv = setInterval(fn, 50);
+  let w = null;
+  try { w = new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),50)'], { type: 'text/javascript' }))); w.onmessage = fn; w.onerror = () => { try { w.terminate(); } catch (e) {} w = null; }; } catch (e) { w = null; }
+  ticker = { iv, w };
+}
+function stopTicker() { if (ticker) { clearInterval(ticker.iv); if (ticker.w) ticker.w.terminate(); ticker = null; } }
+let quietUntil = 0;        // after a stop, nothing new starts until the queued notes have drained
 function start(fromMs = 0) {
   const ev = events(); if (!ev.length) { log('Nothing to play: all parts are Off.'); return; }
   const len = ev[ev.length - 1][0] + 1200;
   let k = ev.findIndex(e => e[0] >= fromMs); if (k < 0) k = 0;
-  const st = { ev, len, k, start: performance.now() + 250 - fromMs, timer: null };
+  const t0 = Math.max(performance.now() + 250, quietUntil + 50);
+  const st = { ev, len, k, start: t0 - fromMs, late: 0 };
   out.send([0xB0 | chan, 7, 100]);
   const tick = () => {
-    const now = performance.now(), horizon = now + 1500;
+    if (play !== st) return;
+    const now = performance.now(), horizon = now + LOOK;
     while (st.start + st.ev[st.k][0] <= horizon) {
-      const e = st.ev[st.k]; const t = st.start + e[0];
-      if (t >= now - 50) out.send(e[1], Math.max(t, now));
+      const e = st.ev[st.k]; const t = st.start + e[0]; const hi = e[1][0] & 0xF0;
+      if (t < now - 30) {
+        // running late: never drop a note-off (that is what leaves notes hanging); drop late note-ons
+        if (!(hi === 0x90 && e[1][2] > 0)) out.send(e[1]); else st.late++;
+      } else out.send(e[1], t);
       st.k++;
-      if (st.k >= st.ev.length) { if (!$('loop').checked) { clearInterval(st.timer); setTimeout(() => { if (play === st) stop(); }, Math.max(0, st.start + st.len - now)); return; } st.k = 0; st.start += st.len; }
+      if (st.k >= st.ev.length) {
+        if (!$('loop').checked) { stopTicker(); setTimeout(() => { if (play === st) stop(); }, Math.max(0, st.start + st.len - now)); return; }
+        st.k = 0; st.start += st.len;
+      }
     }
-    const p = ((now - st.start) % st.len) / 1000; $('pos').textContent = Math.floor(p / 60) + ':' + String(Math.floor(p % 60)).padStart(2, '0');
+    const p = Math.max(0, now - st.start) % st.len / 1000; $('pos').textContent = Math.floor(p / 60) + ':' + String(Math.floor(p % 60)).padStart(2, '0');
   };
-  st.timer = setInterval(tick, 100); play = st; tick();
+  play = st; startTicker(tick); tick();
   if (!roll.raf) roll.raf = requestAnimationFrame(animate);
   $('btnStop').disabled = false; $('btnPlay').textContent = '▶ Restart';
 }
-function allNotesOff() { if (!out) return; for (let n = 0; n < 128; n++) out.send([0x80 | chan, n, 0]); out.send([0xB0 | chan, 64, 0]); out.send([0xB0 | chan, 123, 0]); }
-function stop() { if (play) { roll.view = Math.max(0, curPos() - roll.win * 0.25); clearInterval(play.timer); play = null; allNotesOff(); } if (roll.raf) { cancelAnimationFrame(roll.raf); roll.raf = 0; } if (smf) drawRoll(null); $('btnStop').disabled = true; $('btnPlay').textContent = '▶ Play'; $('pos').textContent = ''; }
-function restartAtPosition() { const pos = play ? ((performance.now() - play.start) % play.len) : 0; clearInterval(play.timer); play = null; allNotesOff(); start(pos); }
+function allNotesOff(at) {
+  if (!out) return; const ts = at || 0;
+  for (let n = 0; n < 128; n++) out.send([0x80 | chan, n, 0], ts);
+  out.send([0xB0 | chan, 64, 0], ts); out.send([0xB0 | chan, 123, 0], ts);
+}
+// silence now, and again just after anything already handed to the browser has played
+function silence() { allNotesOff(); const at = performance.now() + LOOK + 100; allNotesOff(at); quietUntil = at; }
+function stop() {
+  if (play) { roll.view = Math.max(0, curPos() - roll.win * 0.25); if (play.late) log('Dropped ' + play.late + ' late notes (browser was busy).'); play = null; stopTicker(); silence(); }
+  if (roll.raf) { cancelAnimationFrame(roll.raf); roll.raf = 0; } if (smf) drawRoll(null);
+  $('btnStop').disabled = true; $('btnPlay').textContent = '▶ Play'; $('pos').textContent = '';
+}
+function restartAtPosition() { const pos = play ? curPos() : 0; play = null; stopTicker(); silence(); start(pos); }
 // ---------- piano roll ----------
 const PAL = ['#f2b33d','#4aa3ff','#ff6b5e','#3ecf8e','#c77dff','#ffd166','#2ec4b6','#ef476f','#7bdff2','#f78c6b','#b5e48c','#e0aaff'];
 const roll = { notes: [], lo: 48, hi: 84, win: 12000, view: 0, len: 0, raf: 0 };
@@ -476,7 +505,8 @@ function partColor(pi) {
 }
 function buildRoll() {
   if (!smf || !parts.length) { $('rollWrap').classList.add('hide'); return; }
-  const r = rollNotes(events()); roll.notes = r.notes; roll.len = r.last + 1200;
+  const r = rollNotes(events()); roll.notes = r.notes.sort((a, b) => a.s - b.s); roll.len = r.last + 1200;
+  roll.maxDur = roll.notes.reduce((m, n) => Math.max(m, n.e - n.s), 0);
   $('rollWrap').classList.remove('hide');
   if (roll.notes.length) {
     let lo = 127, hi = 0; for (const n of roll.notes) { if (n.n < lo) lo = n.n; if (n.n > hi) hi = n.n; }
@@ -490,7 +520,7 @@ function buildRoll() {
 const fmt = ms => { const s = Math.max(0, ms) / 1000; return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0') + '.' + Math.floor((s % 1) * 10); };
 function curPos() { return play ? Math.max(0, (performance.now() - play.start)) % play.len : 0; }
 function drawRoll(pos) {
-  const cv = $('roll'); const dpr = window.devicePixelRatio || 1;
+  const cv = $('roll'); const dpr = Math.min(2, window.devicePixelRatio || 1);
   const W = cv.clientWidth, H = cv.clientHeight; if (!W) return;
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
@@ -518,8 +548,11 @@ function drawRoll(pos) {
   if (roll.len) { const xe = X(roll.len - 1200); if (xe > GUT && xe < W) { g.fillStyle = '#3a3f4b'; g.fillRect(xe, TOP, 2, H - TOP); } }
   // notes
   const t0 = view, t1 = view + roll.win;
-  for (const nt of roll.notes) {
-    if (nt.e < t0 || nt.s > t1 || nt.n < roll.lo || nt.n > roll.hi) continue;
+  let i0 = 0, i1 = roll.notes.length; const from = t0 - (roll.maxDur || 0);
+  while (i0 < i1) { const m = (i0 + i1) >> 1; if (roll.notes[m].s < from) i0 = m + 1; else i1 = m; }
+  for (let i = i0; i < roll.notes.length; i++) {
+    const nt = roll.notes[i]; if (nt.s > t1) break;
+    if (nt.e < t0 || nt.n < roll.lo || nt.n > roll.hi) continue;
     const x = Math.max(GUT, X(nt.s)), x2 = X(nt.e), y = Y(nt.n);
     const active = playing && nt.s <= pos && nt.e > pos;
     g.fillStyle = partColor(nt.pi); g.globalAlpha = active ? 1 : (playing && nt.e < pos ? 0.45 : 0.8);
@@ -543,7 +576,7 @@ $('roll').addEventListener('click', e => {
   const r = $('roll').getBoundingClientRect(); const GUT = 38; const x = e.clientX - r.left; if (x < GUT) return;
   const view = play ? curPos() - roll.win * 0.25 : roll.view;
   const ms = Math.max(0, Math.min(roll.len - 1300, view + (x - GUT) / (r.width - GUT) * roll.win));
-  if (play) { clearInterval(play.timer); play = null; allNotesOff(); }
+  if (play) { play = null; stopTicker(); silence(); }
   start(ms);
 });
 $('zoomIn').onclick = () => { roll.win = Math.max(3000, roll.win / 1.5); drawRoll(play ? curPos() : null); };
@@ -558,7 +591,7 @@ $('tabSingle').onclick = () => setMode('single');
 $('tabSplit').onclick = () => setMode('split');
 $('btnPlay').onclick = () => { stop(); roll.view = 0; start(0); };
 $('btnStop').onclick = stop;
-$('btnPanic').onclick = () => { stop(); for (let c = 0; c < 16; c++) { out.send([0xB0 | c, 64, 0]); out.send([0xB0 | c, 121, 0]); out.send([0xB0 | c, 123, 0]); out.send([0xB0 | c, 120, 0]); } setTimeout(() => out.send([0xB0 | chan, 7, 100]), 300); log('Panic sent'); };
+$('btnPanic').onclick = () => { stop(); silence(); for (let c = 0; c < 16; c++) { out.send([0xB0 | c, 64, 0]); out.send([0xB0 | c, 121, 0]); out.send([0xB0 | c, 123, 0]); out.send([0xB0 | c, 120, 0]); } setTimeout(() => out.send([0xB0 | chan, 7, 100]), 300); log('Panic sent'); };
 document.addEventListener('visibilitychange', () => { if (document.hidden && play) log('Keep this tab visible during playback: Chrome slows hidden tabs.'); });
 </script>
 </body>

@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sledge Studio — Tommy Tools</title>
+<meta name="description" content="Control a Studiologic Sledge synth from Chrome: pick presets, read their names and play MIDI files split across two sounds.">
+<link rel="icon" type="image/png" href="/611e7a94-79a0-4794-a9b9-d9aaa719858f.png">
+<style>
+  :root{--bg:#121418;--panel:#1b1e25;--line:#2b2f39;--text:#e9eaee;--mute:#9aa1ad;--acc:#f2b33d;--lo:#4aa3ff;--up:#ff6b5e;--ok:#3ecf8e}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,Segoe UI,Arial,sans-serif}
+  header{display:flex;align-items:center;gap:14px;padding:16px 22px;border-bottom:1px solid var(--line)}
+  header h1{font-size:20px;margin:0;letter-spacing:.5px}
+  #nomidi{display:none;background:#3a2a10;color:#ffd99a;padding:12px 22px;font-size:14px}
+  @media(max-width:900px){main{grid-template-columns:1fr}}
+  header h1 span{color:var(--acc)}
+  #conn{margin-left:auto;display:flex;align-items:center;gap:10px;color:var(--mute);font-size:14px}
+  .dot{width:10px;height:10px;border-radius:50%;background:#555;display:inline-block}
+  .dot.on{background:var(--ok)}
+  main{display:grid;grid-template-columns:340px 1fr;gap:18px;padding:18px 22px;max-width:1300px}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+  h2{font-size:13px;text-transform:uppercase;letter-spacing:1px;color:var(--mute);margin:0 0 12px}
+  button{background:#2c313c;color:var(--text);border:0;border-radius:8px;padding:9px 14px;font-size:14px;cursor:pointer}
+  button:hover{background:#373d4a}
+  button.primary{background:var(--acc);color:#1a1300;font-weight:600}
+  button.primary:hover{background:#ffc455}
+  button:disabled{opacity:.4;cursor:default}
+  input,select{background:#0f1115;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:8px 10px;font-size:14px}
+  input[type=number]{width:90px}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+  .muted{color:var(--mute);font-size:13px}
+  #presetName{font-size:18px;font-weight:600;color:var(--acc);min-height:26px}
+  #presetList{max-height:340px;overflow:auto;border:1px solid var(--line);border-radius:8px;margin-top:8px;display:none}
+  #presetList div{padding:5px 10px;cursor:pointer;font-size:13px;display:flex;gap:10px}
+  #presetList div:hover{background:#252a33}
+  #presetList b{color:var(--mute);width:34px;font-weight:400}
+  #filter{width:100%;margin-top:8px;display:none}
+  #drop{border:2px dashed var(--line);border-radius:12px;padding:22px;text-align:center;color:var(--mute);cursor:pointer}
+  #drop.over{border-color:var(--acc);color:var(--text)}
+  table{width:100%;border-collapse:collapse;margin-top:14px;font-size:14px}
+  th{text-align:left;color:var(--mute);font-weight:500;font-size:12px;text-transform:uppercase;letter-spacing:.6px;padding:6px}
+  td{padding:6px;border-top:1px solid var(--line);vertical-align:middle}
+  .rolebtns{display:flex;gap:4px}
+  .rolebtns button{padding:5px 10px;font-size:13px}
+  .rolebtns button.sel.lower{background:var(--lo);color:#001}
+  .rolebtns button.sel.upper{background:var(--up);color:#100}
+  .rolebtns button.sel.off{background:#444}
+  .bar{position:relative;height:10px;background:#0f1115;border-radius:5px;min-width:160px}
+  .bar i{position:absolute;top:0;bottom:0;border-radius:5px}
+  .bar .split{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--acc)}
+  .shift{display:flex;align-items:center;gap:4px}
+  .shift button{padding:3px 8px}
+  #transport{display:flex;gap:10px;align-items:center;margin-top:16px;flex-wrap:wrap}
+  #pos{font-variant-numeric:tabular-nums;color:var(--mute)}
+  #log{font-size:12px;color:var(--mute);margin-top:10px;white-space:pre-line;max-height:90px;overflow:auto}
+  .legend{display:flex;gap:16px;font-size:13px;color:var(--mute);margin-top:6px}
+  .legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+  .legend .l::before{background:var(--lo)} .legend .u::before{background:var(--up)}
+</style>
+</head>
+<body>
+<header>
+  <a href="/" style="color:var(--mute);text-decoration:none;font-size:14px">← Tommy Tools</a>
+  <h1>SLEDGE <span>STUDIO</span></h1>
+  <div id="conn"><span class="dot" id="dot"></span><span id="connText">Not connected</span><button class="primary" id="btnConnect">Connect</button></div>
+</header>
+<div id="nomidi">This browser can't talk to MIDI devices. Open this page in Chrome or Edge on a computer, with the Sledge connected by USB.</div>
+<main>
+  <div style="display:flex;flex-direction:column;gap:18px">
+    <section>
+      <h2>Preset</h2>
+      <div id="presetName">—</div>
+      <div class="row" style="margin-top:8px">
+        <input type="number" id="presetNum" min="1" max="999" value="303">
+        <button id="btnSelect" disabled>Select</button>
+        <button id="btnRead" disabled title="Read the name of the sound currently loaded">Read current</button>
+      </div>
+      <div class="row">
+        <button id="btnPrev" disabled>◀</button><button id="btnNext" disabled>▶</button>
+        <button id="btnScan" disabled>Scan all names</button>
+      </div>
+      <div class="muted" id="scanStatus"></div>
+      <input id="filter" placeholder="Filter names…">
+      <div id="presetList"></div>
+    </section>
+    <section>
+      <h2>Split</h2>
+      <div class="row"><span class="muted" style="width:92px">Split preset</span><input type="number" id="splitPreset" min="1" max="999" placeholder="e.g. 900"><button id="btnSplitSel" disabled>Select</button></div>
+      <div class="row"><span class="muted" style="width:92px">Split note</span><select id="splitNote"></select><button id="btnLearn" disabled title="Press a key on the Sledge to set the split point">Learn</button></div>
+      <div class="muted">Build the split on the Sledge (hold the split key, type the upper sound's number), store it, then enter that preset number here. Lower part plays below the split note, upper part from it upwards.</div>
+      <div class="row" style="margin-top:10px"><span class="muted" style="width:92px">MIDI channel</span><select id="chan"></select></div>
+    </section>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:18px">
+    <section>
+      <h2>Song</h2>
+      <div id="drop">Drop a MIDI file here, or click to choose one</div>
+      <input type="file" id="file" accept=".mid,.midi,audio/midi" style="display:none">
+      <div id="songInfo" class="muted" style="margin-top:10px"></div>
+      <div class="legend" id="legend" style="display:none"><span class="l">Lower sound</span><span class="u">Upper sound</span><span>│ split point</span></div>
+      <table id="parts" style="display:none">
+        <thead><tr><th>Part</th><th>Notes</th><th>Play on</th><th>Octave</th><th>Range</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div id="transport">
+        <button class="primary" id="btnPlay" disabled>▶ Play</button>
+        <button id="btnStop" disabled>■ Stop</button>
+        <label class="muted"><input type="checkbox" id="loop" checked> Loop</label>
+        <label class="muted"><input type="checkbox" id="sustain" checked> Sustain pedal</label>
+        <button id="btnPanic" disabled title="Silence everything and clear stuck notes">Panic</button>
+        <span id="pos"></span>
+      </div>
+      <div id="log"></div>
+    </section>
+  </div>
+</main>
+<script>
+// ---- Standard MIDI File parsing and song building (no browser dependencies) ----
+function readVar(d, p) { let v = 0, b; do { b = d[p.i++]; v = (v << 7) | (b & 0x7f); } while (b & 0x80); return v; }
+
+function parseSMF(bytes) {
+  const d = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const str = (o, n) => String.fromCharCode(...d.slice(o, o + n));
+  const u32 = o => (d[o] << 24 | d[o + 1] << 16 | d[o + 2] << 8 | d[o + 3]) >>> 0;
+  const u16 = o => d[o] << 8 | d[o + 1];
+  if (str(0, 4) !== 'MThd') throw new Error('Not a standard MIDI file');
+  const hlen = u32(4), format = u16(8), ntrk = u16(10), division = u16(12);
+  if (division & 0x8000) throw new Error('SMPTE-timed MIDI files are not supported');
+  let pos = 8 + hlen; const tracks = []; const tempos = [];
+  for (let t = 0; t < ntrk && pos + 8 <= d.length; t++) {
+    if (str(pos, 4) !== 'MTrk') { pos += 8 + u32(pos + 4); t--; continue; }
+    const len = u32(pos + 4), end = pos + 8 + len; const p = { i: pos + 8 };
+    let tick = 0, running = 0; const ev = []; let name = '';
+    while (p.i < end) {
+      tick += readVar(d, p);
+      let st = d[p.i];
+      if (st < 0x80) { st = running; } else { p.i++; if (st < 0xF0) running = st; }
+      if (st === 0xFF) {
+        const type = d[p.i++]; const l = readVar(d, p); const data = d.slice(p.i, p.i + l); p.i += l;
+        if (type === 0x03 && !name) name = String.fromCharCode(...data).trim();
+        if (type === 0x51) tempos.push({ tick, uspq: data[0] << 16 | data[1] << 8 | data[2] });
+        if (type === 0x2F) break;
+      } else if (st === 0xF0 || st === 0xF7) {
+        const l = readVar(d, p); p.i += l;
+      } else {
+        const hi = st & 0xF0, ch = st & 0x0F; const a = d[p.i++]; const b = (hi === 0xC0 || hi === 0xD0) ? 0 : d[p.i++];
+        if (hi === 0x90 && b > 0) ev.push({ tick, kind: 'on', ch, note: a, vel: b });
+        else if (hi === 0x80 || (hi === 0x90 && b === 0)) ev.push({ tick, kind: 'off', ch, note: a });
+        else if (hi === 0xB0 && a === 64) ev.push({ tick, kind: 'sus', ch, val: b });
+        else if (hi === 0xC0) ev.push({ tick, kind: 'prog', ch, val: a });
+      }
+    }
+    tracks.push({ name, events: ev });
+    pos = end;
+  }
+  tempos.sort((x, y) => x.tick - y.tick);
+  return { format, tpb: division, tracks, tempos };
+}
+
+// Split each track by channel into "parts" (type 0 files keep everything in one track)
+function songParts(smf) {
+  const parts = [];
+  smf.tracks.forEach((tr, ti) => {
+    const byCh = new Map();
+    for (const e of tr.events) { if (!byCh.has(e.ch)) byCh.set(e.ch, []); byCh.get(e.ch).push(e); }
+    for (const [ch, evs] of byCh) {
+      const notes = evs.filter(e => e.kind === 'on');
+      if (!notes.length) continue;
+      const lo = Math.min(...notes.map(e => e.note)), hi = Math.max(...notes.map(e => e.note));
+      const prog = (evs.find(e => e.kind === 'prog') || {}).val;
+      const label = (tr.name || ('Track ' + (ti + 1))) + (byCh.size > 1 || smf.format === 0 ? ' · ch ' + (ch + 1) : '');
+      parts.push({ id: ti + ':' + ch, label, ch, drum: ch === 9, events: evs, count: notes.length, lo, hi, prog });
+    }
+  });
+  return parts;
+}
+
+function tickToMsFn(smf) {
+  const tpb = smf.tpb; const map = [{ tick: 0, ms: 0, uspq: 500000 }];
+  for (const t of smf.tempos) {
+    const last = map[map.length - 1];
+    const ms = last.ms + (t.tick - last.tick) * last.uspq / tpb / 1000;
+    if (t.tick === last.tick) last.uspq = t.uspq; else map.push({ tick: t.tick, ms, uspq: t.uspq });
+  }
+  return tick => { let k = 0; while (k + 1 < map.length && map[k + 1].tick <= tick) k++; const m = map[k]; return m.ms + (tick - m.tick) * m.uspq / tpb / 1000; };
+}
+
+// Octave shift that keeps a part on its side of the split point
+function autoShift(part, role, split) {
+  if (role === 'lower') { let s = 0; while (part.hi + s >= split && s > -48) s -= 12; return s; }
+  if (role === 'upper') { let s = 0; while (part.lo + s < split && s < 48) s += 12; return s; }
+  return 0;
+}
+
+// Build the timed message list: [ms, [status, d1, d2]] on one MIDI channel
+function buildEvents(smf, parts, cfg, outCh) {
+  const toMs = tickToMsFn(smf); const st = outCh & 0x0F; const out = [];
+  for (const p of parts) {
+    const role = cfg[p.id] && cfg[p.id].role; if (!role || role === 'off') continue;
+    const shift = cfg[p.id].shift || 0;
+    for (const e of p.events) {
+      const ms = toMs(e.tick);
+      if (e.kind === 'on' || e.kind === 'off') {
+        let n = e.note + shift; while (n > 127) n -= 12; while (n < 0) n += 12;
+        // fold stray notes onto the correct side of the split
+        if (role === 'lower') while (n >= cfg.__split && n - 12 >= 0) n -= 12;
+        if (role === 'upper') while (n < cfg.__split && n + 12 <= 127) n += 12;
+        out.push(e.kind === 'on' ? [ms, [0x90 | st, n, e.vel]] : [ms, [0x80 | st, n, 0]]);
+      } else if (e.kind === 'sus' && cfg.__sustain) {
+        out.push([ms, [0xB0 | st, 64, e.val]]);
+      }
+    }
+  }
+  // note-offs before note-ons at the same moment
+  out.sort((a, b) => a[0] - b[0] || ((a[1][0] & 0xF0) === 0x80 ? -1 : 1) - ((b[1][0] & 0xF0) === 0x80 ? -1 : 1));
+  if (out.length) { const t0 = out[0][0]; if (t0 > 500) for (const e of out) e[0] -= t0 - 300; }
+  return out;
+}
+
+if (typeof module !== 'undefined') module.exports = { parseSMF, songParts, tickToMsFn, autoShift, buildEvents };
+
+</script>
+<script>
+const $ = id => document.getElementById(id);
+const NOTE = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const nname = n => NOTE[n % 12] + (Math.floor(n / 12) - 1);
+let acc = null, out = null, inp = null, chan = 7;
+let smf = null, parts = [], cfg = {}, presetNames = [];
+let play = null; // {timer, ev, start, k, len, loop}
+const log = t => { const l = $('log'); l.textContent = (new Date().toLocaleTimeString() + '  ' + t + '\n' + l.textContent).slice(0, 2000); };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// ---------- setup controls ----------
+for (let n = 36; n <= 96; n++) { const o = document.createElement('option'); o.value = n; o.textContent = nname(n) + '  (' + n + ')'; if (n === 60) o.selected = true; $('splitNote').append(o); }
+for (let c = 0; c < 16; c++) { const o = document.createElement('option'); o.value = c; o.textContent = 'Channel ' + (c + 1); if (c === 7) o.selected = true; $('chan').append(o); }
+$('chan').onchange = () => { chan = +$('chan').value; };
+$('splitNote').onchange = () => { for (const p of parts) { if (cfg[p.id].role !== 'off') cfg[p.id].shift = autoShift(p, cfg[p.id].role, split()); } renderParts(); };
+const split = () => +$('splitNote').value;
+if (!navigator.requestMIDIAccess) { $('nomidi').style.display = 'block'; $('btnConnect').disabled = true; }
+
+// ---------- connection ----------
+$('btnConnect').onclick = async () => {
+  try {
+    try { acc = await navigator.requestMIDIAccess({ sysex: true }); } catch (e) { acc = await navigator.requestMIDIAccess(); log('System-exclusive access refused: preset names unavailable.'); }
+    out = [...acc.outputs.values()].find(p => /sledge/i.test(p.name));
+    inp = [...acc.inputs.values()].find(p => /sledge/i.test(p.name));
+    if (!out || !inp) { setConn(false, 'Sledge not found. Check USB and power, then Connect again.'); return; }
+    await out.open(); await inp.open();
+    inp.onmidimessage = onMidi;
+    acc.onstatechange = e => { if (e.port.name && /sledge/i.test(e.port.name) && e.port.state === 'disconnected') { setConn(false, 'Sledge disconnected'); } };
+    setConn(true, 'Connected');
+    ['btnSelect','btnRead','btnPrev','btnNext','btnScan','btnSplitSel','btnLearn','btnPanic'].forEach(id => $(id).disabled = false);
+    $('btnPlay').disabled = !smf;
+    const id = await sysexRequest([0xF0,0x7E,0x7F,0x06,0x01,0xF7], d => d[1] === 0x7E && d[3] === 0x06 && d[4] === 0x02, 1500);
+    if (id) { const v = String.fromCharCode(...id.slice(10, 14)); setConn(true, 'Connected · engine ' + v); } else log('No reply to identity request (USB return path?).');
+    readCurrent();
+  } catch (e) { setConn(false, 'Could not connect: ' + e.message); }
+};
+function setConn(on, t) { $('dot').className = 'dot' + (on ? ' on' : ''); $('connText').textContent = t; }
+
+// ---------- incoming MIDI ----------
+let waiters = [], learnCb = null;
+function onMidi(e) {
+  const d = e.data;
+  if (d[0] === 0xF0) { waiters = waiters.filter(w => { if (w.match(d)) { w.res(d); return false; } return true; }); return; }
+  if (learnCb && (d[0] & 0xF0) === 0x90 && d[2] > 0) { const cb = learnCb; learnCb = null; cb(d[1]); }
+}
+function sysexRequest(msg, match, timeout = 600) {
+  return new Promise(res => { const w = { match, res }; waiters.push(w); try { out.send(msg); } catch (e) { res(null); return; }
+    setTimeout(() => { if (waiters.includes(w)) { waiters = waiters.filter(x => x !== w); res(null); } }, timeout); });
+}
+const isSoundDump = d => d.length > 300 && d[1] === 0x3E && d[4] === 0x10;
+const dumpName = d => String.fromCharCode(...d.slice(d.length - 22, d.length - 6)).replace(/[^ -~]/g, ' ').trim();
+
+// ---------- presets ----------
+const idx = n => Math.max(0, Math.min(998, n - 1));
+function selectPreset(n) {
+  const i = idx(n);
+  out.send([0xB0 | chan, 0, i >> 7]); out.send([0xB0 | chan, 32, 0]); out.send([0xC0 | chan, i & 127]);
+}
+async function readCurrent() {
+  const d = await sysexRequest([0xF0,0x3E,0x15,0x00,0x00,0x7F,0x00,0x7F,0xF7], isSoundDump, 1200);
+  $('presetName').textContent = d ? dumpName(d) : '(name not available)';
+}
+$('btnSelect').onclick = async () => { selectPreset(+$('presetNum').value); await sleep(700); readCurrent(); };
+$('btnRead').onclick = readCurrent;
+$('btnPrev').onclick = () => { $('presetNum').value = Math.max(1, +$('presetNum').value - 1); $('btnSelect').onclick(); };
+$('btnNext').onclick = () => { $('presetNum').value = Math.min(999, +$('presetNum').value + 1); $('btnSelect').onclick(); };
+let scanning = false;
+$('btnScan').onclick = async () => {
+  if (scanning) { scanning = false; return; }
+  scanning = true; $('btnScan').textContent = 'Stop scan'; presetNames = [];
+  for (let i = 0; i < 999 && scanning; i++) {
+    const d = await sysexRequest([0xF0,0x3E,0x15,0x00,0x00,i >> 7,i & 127,0x7F,0xF7], x => isSoundDump(x) && x[5] === (i >> 7) && x[6] === (i & 127), 800)
+           || await sysexRequest([0xF0,0x3E,0x15,0x00,0x00,i >> 7,i & 127,0x7F,0xF7], isSoundDump, 800);
+    presetNames[i] = d ? dumpName(d) : '?';
+    if (i % 10 === 0) $('scanStatus').textContent = 'Reading names… ' + (i + 1) + ' / 999';
+    if (i === 0 && !d) { $('scanStatus').textContent = 'The Sledge did not answer. Check the USB connection.'; break; }
+  }
+  scanning = false; $('btnScan').textContent = 'Scan all names';
+  if (presetNames.length) { $('scanStatus').textContent = presetNames.filter(Boolean).length + ' presets read.'; renderPresetList(); }
+};
+function renderPresetList() {
+  const f = $('filter').value.toLowerCase(); const L = $('presetList'); L.innerHTML = ''; L.style.display = 'block'; $('filter').style.display = 'block';
+  presetNames.forEach((nm, i) => {
+    if (!nm || (f && !nm.toLowerCase().includes(f) && String(i + 1) !== f)) return;
+    const row = document.createElement('div'); const b = document.createElement('b'); b.textContent = String(i + 1).padStart(3, '0');
+    const s = document.createElement('span'); s.textContent = nm; row.append(b, s);
+    row.onclick = () => { $('presetNum').value = i + 1; $('btnSelect').onclick(); };
+    L.append(row);
+  });
+}
+$('filter').oninput = renderPresetList;
+
+// ---------- split ----------
+$('btnSplitSel').onclick = async () => { const n = +$('splitPreset').value; if (!n) return; selectPreset(n); $('presetNum').value = n; await sleep(700); readCurrent(); };
+$('btnLearn').onclick = () => { $('btnLearn').textContent = 'Press a key…'; learnCb = n => { $('splitNote').value = Math.max(36, Math.min(96, n)); $('splitNote').onchange(); $('btnLearn').textContent = 'Learn'; log('Split point set to ' + nname(n)); }; };
+
+// ---------- song ----------
+$('drop').onclick = () => $('file').click();
+$('file').onchange = e => e.target.files[0] && loadFile(e.target.files[0]);
+['dragenter','dragover'].forEach(t => $('drop').addEventListener(t, e => { e.preventDefault(); $('drop').classList.add('over'); }));
+['dragleave','drop'].forEach(t => $('drop').addEventListener(t, e => { e.preventDefault(); $('drop').classList.remove('over'); }));
+$('drop').addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
+
+async function loadFile(f) {
+  try {
+    stop();
+    smf = parseSMF(new Uint8Array(await f.arrayBuffer()));
+    parts = songParts(smf); cfg = {};
+    // default roles: drums off; lowest-sounding melodic part -> lower; others -> upper
+    const mel = parts.filter(p => !p.drum && p.count > 2);
+    const med = p => (p.lo + p.hi) / 2;
+    const lowest = mel.slice().sort((a, b) => med(a) - med(b))[0];
+    for (const p of parts) {
+      const role = p.drum || p.count <= 2 ? 'off' : (mel.length === 1 ? 'upper' : (p === lowest || med(p) < 48 ? 'lower' : 'upper'));
+      cfg[p.id] = { role, shift: role === 'off' ? 0 : autoShift(p, role, split()) };
+    }
+    const dur = tickToMsFn(smf)(Math.max(0, ...smf.tracks.flatMap(t => t.events.map(e => e.tick)))) / 1000;
+    $('songInfo').textContent = f.name + ' · ' + parts.length + ' parts · ' + Math.floor(dur / 60) + ':' + String(Math.round(dur % 60)).padStart(2, '0');
+    $('drop').textContent = 'Loaded: ' + f.name + '  (drop another file to replace)';
+    renderParts(); $('btnPlay').disabled = !out;
+    log('Loaded ' + f.name);
+  } catch (e) { $('songInfo').textContent = 'Could not read that file: ' + e.message; }
+}
+
+function renderParts() {
+  const tb = $('parts').querySelector('tbody'); tb.innerHTML = '';
+  $('parts').style.display = parts.length ? '' : 'none'; $('legend').style.display = parts.length ? '' : 'none';
+  const sp = split(), pct = n => ((n - 21) / (108 - 21) * 100);
+  for (const p of parts) {
+    const c = cfg[p.id]; const tr = document.createElement('tr');
+    const name = document.createElement('td'); name.textContent = p.label + (p.drum ? ' (drums)' : '');
+    const cnt = document.createElement('td'); cnt.textContent = p.count; cnt.className = 'muted';
+    const roles = document.createElement('td'); const rb = document.createElement('div'); rb.className = 'rolebtns';
+    for (const [r, lbl] of [['lower','Lower'],['upper','Upper'],['off','Off']]) {
+      const b = document.createElement('button'); b.textContent = lbl; b.className = (c.role === r ? 'sel ' : '') + r;
+      b.onclick = () => { c.role = r; c.shift = r === 'off' ? 0 : autoShift(p, r, sp); renderParts(); if (play) restartAtPosition(); };
+      rb.append(b);
+    }
+    roles.append(rb);
+    const sh = document.createElement('td'); const sd = document.createElement('div'); sd.className = 'shift';
+    const minus = document.createElement('button'); minus.textContent = '−'; const plus = document.createElement('button'); plus.textContent = '+';
+    const val = document.createElement('span'); val.textContent = (c.shift > 0 ? '+' : '') + (c.shift / 12);
+    minus.onclick = () => { c.shift -= 12; renderParts(); if (play) restartAtPosition(); }; plus.onclick = () => { c.shift += 12; renderParts(); if (play) restartAtPosition(); };
+    sd.append(minus, val, plus); sh.append(sd);
+    const rg = document.createElement('td'); const bar = document.createElement('div'); bar.className = 'bar';
+    if (c.role !== 'off') { const i = document.createElement('i'); const lo = p.lo + c.shift, hi = p.hi + c.shift;
+      i.style.left = pct(lo) + '%'; i.style.width = Math.max(1, pct(hi) - pct(lo)) + '%'; i.style.background = c.role === 'lower' ? 'var(--lo)' : 'var(--up)'; bar.append(i);
+      rg.title = nname(Math.max(0, lo)) + ' – ' + nname(Math.min(127, hi)); }
+    const s = document.createElement('div'); s.className = 'split'; s.style.left = pct(sp) + '%'; bar.append(s); rg.append(bar);
+    if (c.role === 'off') tr.style.opacity = .5;
+    tr.append(name, cnt, roles, sh, rg); tb.append(tr);
+  }
+}
+
+// ---------- playback ----------
+function events() { const c = Object.assign({}, cfg, { __split: split(), __sustain: $('sustain').checked }); return buildEvents(smf, parts, c, chan); }
+function start(fromMs = 0) {
+  const ev = events(); if (!ev.length) { log('Nothing to play: all parts are Off.'); return; }
+  const len = ev[ev.length - 1][0] + 1200;
+  let k = ev.findIndex(e => e[0] >= fromMs); if (k < 0) k = 0;
+  const st = { ev, len, k, start: performance.now() + 250 - fromMs, timer: null };
+  out.send([0xB0 | chan, 7, 100]);
+  const tick = () => {
+    const now = performance.now(), horizon = now + 1500;
+    while (st.start + st.ev[st.k][0] <= horizon) {
+      const e = st.ev[st.k]; const t = st.start + e[0];
+      if (t >= now - 50) out.send(e[1], Math.max(t, now));
+      st.k++;
+      if (st.k >= st.ev.length) { if (!$('loop').checked) { clearInterval(st.timer); setTimeout(() => { if (play === st) stop(); }, Math.max(0, st.start + st.len - now)); return; } st.k = 0; st.start += st.len; }
+    }
+    const p = ((now - st.start) % st.len) / 1000; $('pos').textContent = Math.floor(p / 60) + ':' + String(Math.floor(p % 60)).padStart(2, '0');
+  };
+  st.timer = setInterval(tick, 100); play = st; tick();
+  $('btnStop').disabled = false; $('btnPlay').textContent = '▶ Restart';
+}
+function allNotesOff() { if (!out) return; for (let n = 0; n < 128; n++) out.send([0x80 | chan, n, 0]); out.send([0xB0 | chan, 64, 0]); out.send([0xB0 | chan, 123, 0]); }
+function stop() { if (play) { clearInterval(play.timer); play = null; allNotesOff(); } $('btnStop').disabled = true; $('btnPlay').textContent = '▶ Play'; $('pos').textContent = ''; }
+function restartAtPosition() { const pos = play ? ((performance.now() - play.start) % play.len) : 0; clearInterval(play.timer); play = null; allNotesOff(); start(pos); }
+$('btnPlay').onclick = () => { stop(); start(0); };
+$('btnStop').onclick = stop;
+$('btnPanic').onclick = () => { stop(); for (let c = 0; c < 16; c++) { out.send([0xB0 | c, 64, 0]); out.send([0xB0 | c, 121, 0]); out.send([0xB0 | c, 123, 0]); out.send([0xB0 | c, 120, 0]); } setTimeout(() => out.send([0xB0 | chan, 7, 100]), 300); log('Panic sent'); };
+document.addEventListener('visibilitychange', () => { if (document.hidden && play) log('Keep this tab visible during playback: Chrome slows hidden tabs.'); });
+</script>
+</body>
+</html>

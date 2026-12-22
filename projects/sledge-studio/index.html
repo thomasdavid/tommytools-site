@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sledge Studio — Tommy Tools</title>
-<meta name="description" content="Control a Studiologic Sledge synth from Chrome: pick presets, read their names and play MIDI files on one sound or split across two.">
+<meta name="description" content="Search Online Sequencer, load MIDI and .sequence files, and play them on your Studiologic Sledge using one sound or a split keyboard.">
 <link rel="icon" type="image/png" href="/611e7a94-79a0-4794-a9b9-d9aaa719858f.png">
 <style>
   :root{--bg:#121418;--panel:#1b1e25;--line:#2b2f39;--text:#e9eaee;--mute:#9aa1ad;--acc:#f2b33d;--lo:#4aa3ff;--up:#ff6b5e;--ok:#3ecf8e}
@@ -13,12 +13,11 @@
   header{display:flex;align-items:center;gap:14px;padding:16px 22px;border-bottom:1px solid var(--line)}
   header h1{font-size:20px;margin:0;letter-spacing:.5px}
   #nomidi{display:none;background:#3a2a10;color:#ffd99a;padding:12px 22px;font-size:14px}
-  @media(max-width:900px){main{grid-template-columns:1fr}}
   header h1 span{color:var(--acc)}
   #conn{margin-left:auto;display:flex;align-items:center;gap:10px;color:var(--mute);font-size:14px}
   .dot{width:10px;height:10px;border-radius:50%;background:#555;display:inline-block}
   .dot.on{background:var(--ok)}
-  main{display:grid;grid-template-columns:340px 1fr;gap:18px;padding:18px 22px;max-width:1300px}
+  main{display:grid;grid-template-columns:340px minmax(0,1fr);gap:18px;padding:18px 22px;max-width:1300px}
   section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
   h2{font-size:13px;text-transform:uppercase;letter-spacing:1px;color:var(--mute);margin:0 0 12px}
   button{background:#2c313c;color:var(--text);border:0;border-radius:8px;padding:9px 14px;font-size:14px;cursor:pointer}
@@ -67,6 +66,56 @@
   .legend{display:flex;gap:16px;font-size:13px;color:var(--mute);margin-top:6px}
   .legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
   .legend .l::before{background:var(--lo)} .legend .u::before{background:var(--up)}
+  main>div,section{min-width:0}
+  .scrollTable{overflow-x:auto}
+  #songInfo,#drop,#importError{overflow-wrap:anywhere}
+  #drop{width:100%;background:transparent;padding:16px}
+  #drop:hover{border-color:var(--mute);color:var(--text)}
+  #library{margin-bottom:14px}
+  #library a,#sourceLinks a{color:var(--acc);text-underline-offset:3px}
+  .libRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .libTitle{font-size:15px;font-weight:600;display:flex;align-items:center;gap:8px}
+  .libTitle svg{color:var(--acc)}
+  #libForm{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;margin:10px 0}
+  #libQuery{min-width:0;width:100%}
+  #libHeading{margin-bottom:10px}
+  #libHeading h2{margin:0}
+  #libHeading button,.libSmall{font-size:13px;padding:5px 10px}
+  #libToggle{margin-left:auto}
+  #libMessage:not(:empty),#sourceLinks:not([hidden]),#importError:not(:empty){margin-top:8px}
+  #libMessage.error,#importError{color:#ffb19f}
+  .libHelp{font-size:13px;color:var(--mute);margin:10px 0}
+  .libHelp summary{cursor:pointer;width:fit-content;color:var(--text)}
+  .libHelp p{margin:6px 0}
+  #libResults:not(:empty){margin:10px 0;border:1px solid var(--line);border-radius:8px;max-height:min(41vh,385px);overflow-y:auto;scrollbar-color:#424957 var(--bg)}
+  .libItem{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:14px;align-items:center;padding:10px 12px}
+  .libItem+.libItem{border-top:1px solid var(--line)}
+  .libItem:hover,.libItem:focus-within{background:#242933}
+  #library .libItem a{font-size:14px;font-weight:500;color:var(--text);text-decoration:none;overflow-wrap:anywhere}
+  #library .libItem a:hover{color:var(--acc);text-decoration:underline}
+  .libItem .muted{font-size:12px;overflow-wrap:anywhere}
+  .libItem time{color:var(--mute);font-variant-numeric:tabular-nums;font-size:13px}
+  #libFooter{justify-content:space-between}
+  #libState.ready{color:var(--ok)}
+  #libHelp[open]{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px}
+  #libHelp strong{color:var(--text)}
+  [hidden]{display:none!important}
+  #sourceLinks a+a{margin-left:14px}
+  :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+  @media(max-width:900px){
+    main{grid-template-columns:minmax(0,1fr);padding:14px}
+    header{flex-wrap:wrap;padding:14px}
+    #tabs{padding:10px 14px 0}
+    #conn{flex-wrap:wrap}
+    .rollbar{flex-wrap:wrap}
+  }
+  @media(max-width:550px){
+    #libForm{grid-template-columns:1fr 1fr}
+    #libQuery{grid-column:span 2}
+    .libItem{gap:8px;padding:9px}
+    #rollHint{display:none}
+    #tabs button{padding:10px}
+  }
 </style>
 </head>
 <body>
@@ -105,16 +154,57 @@
   </div>
   <div style="display:flex;flex-direction:column;gap:18px">
     <section>
-      <h2>Song</h2>
-      <div id="drop">Drop a MIDI file here, or click to choose one</div>
-      <input type="file" id="file" accept=".mid,.midi,audio/midi" style="display:none">
+      <div id="libHeading" class="libRow">
+        <h2>Song</h2>
+        <button id="libToggle" aria-expanded="true" aria-controls="library">Hide search</button>
+      </div>
+      <div id="library">
+        <div class="libRow">
+          <label class="libTitle" for="libQuery">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 12h4m-1-5h6m-2 9h5m-1-13h5m-4 7h3"/></svg>
+            Online Sequencer
+          </label>
+          <span class="muted" id="libState"></span>
+        </div>
+        <form id="libForm">
+          <input type="search" id="libQuery" placeholder="Song title, sequence link or ID" maxlength="160" autocomplete="off">
+          <select id="libOrder" aria-label="Sort sequences">
+            <option value="popular">Popular</option>
+            <option value="newest">Newest</option>
+          </select>
+          <button type="submit" class="primary" id="libSubmit">Browse</button>
+        </form>
+        <div class="libRow muted" id="libFooter">
+          <a id="libOpen" target="_blank" rel="noopener noreferrer" href="https://onlinesequencer.net/sequences">Open on Online Sequencer ↗</a>
+          <div class="libRow" id="libPages" hidden>
+            <button type="button" class="libSmall" id="libPrev">Previous</button>
+            <span id="libPage"></span>
+            <button type="button" class="libSmall" id="libNext">Next</button>
+          </div>
+        </div>
+        <div role="status" class="muted" id="libMessage"></div>
+        <div id="libResults" aria-label="Online Sequencer results"></div>
+        <details class="libHelp" id="libHelp">
+          <summary>Enable one-click loading in Studio</summary>
+          <p><a href="./sledge_search.py" download>Download the search helper</a> and run it with Python 3. It uses curl, opens Studio and connects only on this computer. Keep its window open and allow local network access if prompted.</p>
+          <p>Already running the helper? <button type="button" class="libSmall" id="libConnect">Connect local search</button></p>
+          <p>Without the helper, open a song on Online Sequencer, choose <strong>Download .mid</strong> or <strong>Export MIDI</strong>, then drop the file below.</p>
+        </details>
+      </div>
+      <button id="drop">Drop a MIDI or .sequence file here, or click to choose one</button>
+      <input type="file" id="file" accept=".mid,.midi,.sequence,audio/midi" style="display:none">
+      <div id="importError" role="alert" class="muted"></div>
       <div id="songInfo" class="muted" style="margin-top:10px"></div>
+      <div class="muted" id="sourceLinks" hidden>
+        <a id="sourceSong" target="_blank" rel="noopener noreferrer">Original sequence ↗</a>
+        <a id="saveMidi" download>Save MIDI</a>
+      </div>
       <div class="legend" id="legend" style="display:none"><span class="l">Lower sound</span><span class="u">Upper sound</span><span>│ split point</span></div>
       <div class="muted" id="modeHint" style="margin-top:6px"></div>
-      <table id="parts" style="display:none">
+      <div class="scrollTable"><table id="parts" style="display:none">
         <thead><tr><th>Part</th><th>Notes</th><th>Play</th><th>Octave</th><th>Range</th></tr></thead>
         <tbody></tbody>
-      </table>
+      </table></div>
       <div id="rollWrap" class="hide">
         <div class="rollbar"><span class="muted">Notes</span><button id="zoomOut" title="Show more time">−</button><button id="zoomIn" title="Show less time">+</button><span class="muted" id="rollHint">Scroll to browse · click to play from there</span><span id="rollTime"></span></div>
         <canvas id="roll"></canvas>
@@ -143,10 +233,12 @@ function parseSMF(bytes) {
   if (str(0, 4) !== 'MThd') throw new Error('Not a standard MIDI file');
   const hlen = u32(4), format = u16(8), ntrk = u16(10), division = u16(12);
   if (division & 0x8000) throw new Error('SMPTE-timed MIDI files are not supported');
+  if (!division || hlen < 6 || 8 + hlen > d.length) throw new Error('Invalid MIDI header');
   let pos = 8 + hlen; const tracks = []; const tempos = [];
   for (let t = 0; t < ntrk && pos + 8 <= d.length; t++) {
     if (str(pos, 4) !== 'MTrk') { pos += 8 + u32(pos + 4); t--; continue; }
     const len = u32(pos + 4), end = pos + 8 + len; const p = { i: pos + 8 };
+    if (end > d.length) throw new Error('Incomplete MIDI track');
     let tick = 0, running = 0; const ev = []; let name = '';
     while (p.i < end) {
       tick += readVar(d, p);
@@ -183,7 +275,8 @@ function songParts(smf) {
     for (const [ch, evs] of byCh) {
       const notes = evs.filter(e => e.kind === 'on');
       if (!notes.length) continue;
-      const lo = Math.min(...notes.map(e => e.note)), hi = Math.max(...notes.map(e => e.note));
+      let lo = 127, hi = 0;
+      for (const e of notes) { lo = Math.min(lo, e.note); hi = Math.max(hi, e.note); }
       const prog = (evs.find(e => e.kind === 'prog') || {}).val;
       const label = (tr.name || ('Track ' + (ti + 1))) + (byCh.size > 1 || smf.format === 0 ? ' · ch ' + (ch + 1) : '');
       const drum = ch === 9 || /drum|perc|kick|snare|hat|rim\b|cymbal|\btom|clap|crash|ride/i.test(tr.name || '') || hi < 24;
@@ -200,7 +293,11 @@ function tickToMsFn(smf) {
     const ms = last.ms + (t.tick - last.tick) * last.uspq / tpb / 1000;
     if (t.tick === last.tick) last.uspq = t.uspq; else map.push({ tick: t.tick, ms, uspq: t.uspq });
   }
-  return tick => { let k = 0; while (k + 1 < map.length && map[k + 1].tick <= tick) k++; const m = map[k]; return m.ms + (tick - m.tick) * m.uspq / tpb / 1000; };
+  return tick => {
+    let k = 0, end = map.length;
+    while (k + 1 < end) { const mid = (k + end) >> 1; if (map[mid].tick <= tick) k = mid; else end = mid; }
+    const m = map[k]; return m.ms + (tick - m.tick) * m.uspq / tpb / 1000;
+  };
 }
 
 // Octave shift that keeps a part on its side of the split point
@@ -278,6 +375,7 @@ function rollNotes(ev) {
 if (typeof module !== 'undefined') module.exports = { parseSMF, songParts, tickToMsFn, autoShift, buildEvents, rollNotes };
 
 </script>
+<script src="./sequence-midi.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const NOTE = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
@@ -378,33 +476,64 @@ $('btnLearn').onclick = () => { $('btnLearn').textContent = 'Press a key…'; le
 
 // ---------- song ----------
 $('drop').onclick = () => $('file').click();
-$('file').onchange = e => e.target.files[0] && loadFile(e.target.files[0]);
+$('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); };
 ['dragenter','dragover'].forEach(t => $('drop').addEventListener(t, e => { e.preventDefault(); $('drop').classList.add('over'); }));
 ['dragleave','drop'].forEach(t => $('drop').addEventListener(t, e => { e.preventDefault(); $('drop').classList.remove('over'); }));
 $('drop').addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
 
+let songRequest = 0;
 async function loadFile(f) {
+  const request = ++songRequest;
+  library.cancel();
   try {
+    const data = new Uint8Array(await f.arrayBuffer());
+    if (request !== songRequest) return;
+    const sequence = /\.sequence$/i.test(f.name);
+    loadSong(sequence ? SequenceMidi.convert(data) : data, f.name.replace(/\.sequence$/i,'.mid'), sequence ? {} : null);
+  } catch (e) { $('importError').textContent = 'Could not load the file. ' + e.message; }
+}
+
+function loadSong(data, name, source) {
+    // Validate before stopping playback or replacing the current song.
+    const parsed = parseSMF(data), nextParts = songParts(parsed);
+    if (!nextParts.length) throw new Error('This file has no playable notes.');
     stop();
-    smf = parseSMF(new Uint8Array(await f.arrayBuffer()));
-    parts = songParts(smf); cfgs.single = {}; cfgs.split = {}; roll.view = 0;
+    smf = parsed;
+    parts = nextParts; cfgs.single = {}; cfgs.split = {}; roll.view = 0;
     const mel = parts.filter(p => !p.drum && p.count > 2);
+    // Short patterns and drum-only sequences should still be playable.
+    if (source && !mel.length) mel.push(...parts.filter(p => !p.drum));
+    if (source && !mel.length) mel.push(...parts);
+    const enabled = new Set(mel);
     const med = p => (p.lo + p.hi) / 2;
     const lowest = mel.slice().sort((a, b) => med(a) - med(b))[0];
     for (const p of parts) {
-      const melodic = !p.drum && p.count > 2;
+      const melodic = enabled.has(p);
       // single instrument: every melodic part on, drums off, no octave changes
       cfgs.single[p.id] = { role: melodic ? 'on' : 'off', shift: 0 };
       // split keyboard: lowest-sounding part -> lower, others -> upper, shifted to their side
       const role = !melodic ? 'off' : (mel.length === 1 ? 'upper' : (p === lowest || med(p) < 48 ? 'lower' : 'upper'));
       cfgs.split[p.id] = { role, shift: role === 'off' ? 0 : autoShift(p, role, split()) };
     }
-    const dur = tickToMsFn(smf)(Math.max(0, ...smf.tracks.flatMap(t => t.events.map(e => e.tick)))) / 1000;
-    $('songInfo').textContent = f.name + ' · ' + parts.length + ' parts · ' + Math.floor(dur / 60) + ':' + String(Math.round(dur % 60)).padStart(2, '0');
-    $('drop').textContent = 'Loaded: ' + f.name + '  (drop another file to replace)';
+    const lastTick = smf.tracks.reduce((t,tr) => Math.max(t, tr.events.at(-1)?.tick || 0), 0);
+    const dur = Math.round(tickToMsFn(smf)(lastTick) / 1000);
+    $('importError').textContent = '';
+    $('songInfo').textContent = [name, source?.author, parts.length + (parts.length === 1 ? ' part' : ' parts'),
+      Math.floor(dur / 60) + ':' + String(dur % 60).padStart(2, '0')].filter(Boolean).join(' · ');
+    $('drop').textContent = 'Choose or drop another MIDI or .sequence file';
+    const save = $('saveMidi');
+    if (save.href) URL.revokeObjectURL(save.href);
+    save.removeAttribute('href');
+    $('sourceLinks').hidden = !source;
+    $('sourceSong').hidden = !source?.id;
+    if (source?.id) $('sourceSong').href = 'https://onlinesequencer.net/' + source.id;
+    if (source) {
+      save.href = URL.createObjectURL(new Blob([data], {type:'audio/midi'}));
+      save.download = name.replace(/[\\/:*?"<>|]/g,'-');
+    }
     renderParts(); $('btnPlay').disabled = !out;
-    log('Loaded ' + f.name);
-  } catch (e) { $('songInfo').textContent = 'Could not read that file: ' + e.message; }
+    library.collapse();
+    log('Loaded ' + name + (out ? '' : ' · Connect the Sledge to play.'));
 }
 
 function renderParts() {
@@ -594,5 +723,6 @@ $('btnStop').onclick = stop;
 $('btnPanic').onclick = () => { stop(); silence(); for (let c = 0; c < 16; c++) { out.send([0xB0 | c, 64, 0]); out.send([0xB0 | c, 121, 0]); out.send([0xB0 | c, 123, 0]); out.send([0xB0 | c, 120, 0]); } setTimeout(() => out.send([0xB0 | chan, 7, 100]), 300); log('Panic sent'); };
 document.addEventListener('visibilitychange', () => { if (document.hidden && play) log('Keep this tab visible during playback: Chrome slows hidden tabs.'); });
 </script>
+<script src="./library.js"></script>
 </body>
 </html>

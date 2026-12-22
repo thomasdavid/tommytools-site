@@ -184,9 +184,18 @@ def application(env, start_response):
 
 
 if __name__ == "__main__":
-    from wsgiref.simple_server import WSGIRequestHandler
+    from socketserver import ThreadingMixIn
+    from wsgiref.simple_server import WSGIRequestHandler, WSGIServer
+
+    class LocalServer(ThreadingMixIn, WSGIServer):
+        # Browsers can open speculative connections before sending a request.
+        # Keep idle sockets and slow searches from blocking other tabs.
+        daemon_threads = True
+        request_queue_size = 16
 
     class LocalHandler(WSGIRequestHandler):
+        timeout = 15
+
         def log_message(self, fmt, *args):
             pass  # Keep search terms out of the console.
 
@@ -217,7 +226,8 @@ if __name__ == "__main__":
 
     def run():
         try:
-            server = make_server("127.0.0.1", PORT, local, handler_class=LocalHandler)
+            server = make_server("127.0.0.1", PORT, local, server_class=LocalServer,
+                                 handler_class=LocalHandler)
         except OSError:
             from urllib.request import Request, urlopen
             check = Request("http://127.0.0.1:" + str(PORT) + "/health",

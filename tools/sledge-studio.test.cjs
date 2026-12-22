@@ -81,3 +81,55 @@ test('real transport plays on request, releases notes and preserves the song aft
   assert.equal(nodes.btnStop.disabled, true);
   URL.revokeObjectURL(nodes.saveMidi.href);
 });
+
+test('public search renders inline, imports on row click and keeps failures in the Song panel', async () => {
+  const el = () => ({
+    value:'', children:[], classList:{toggle(){}}, setAttribute(){}, focus(){},
+    get childElementCount() { return this.children.length; },
+    replaceChildren(...children) { this.children = children; },
+    append(...children) { this.children.push(...children); }
+  });
+  const nodes = {}, calls = [], loaded = [];
+  const $ = id => nodes[id] ??= el();
+  const api = fs.readFileSync(path.join(studio,'index.html'),'utf8')
+    .match(/name="sequence-api" content="([^"]+)"/)[1];
+  assert.match(api, /^https:\/\//);
+  $('libOrder').value = 'popular';
+  const context = {
+    $, document:{querySelector:()=>({content:api}), createElement:el},
+    location:{origin:'https://tommytools.dev',hash:''},
+    URLSearchParams, AbortController, setTimeout, clearTimeout, Uint8Array, TypeError, songRequest:0,
+    loadSong:(...args)=>loaded.push(args), SequenceMidi:{convert},
+    fetch:async url => {
+      calls.push(url);
+      if (url.includes('offline')) throw new TypeError('offline');
+      if (url.includes('/sequence/')) return new Response(source);
+      return Response.json({items:[{id:'123',title:'Example',author:'Piano',notes:'4',duration:'0:03'}],more:true});
+    }
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(studio,'library.js'),'utf8'),context);
+  const tick = () => new Promise(resolve=>setImmediate(resolve));
+  const submit = async q => {
+    $('libQuery').value = q;
+    $('libQuery').oninput();
+    $('libForm').onsubmit({preventDefault(){}});
+    await tick();
+  };
+  await submit('last christmas');
+  assert.equal(calls[0], api+'/search?q=last+christmas&order=popular&page=1');
+  assert.equal($('libResults').childElementCount, 1);
+  assert.equal($('libResults').children[0].children[0].children[0].textContent,'Example');
+  $('libNext').onclick();
+  await tick();
+  assert.match(calls[1], /page=2$/);
+  $('libResults').children[0].onclick();
+  await tick();
+  assert.equal(calls[2],api+'/sequence/123');
+  assert.equal(loaded[0][1],'Example.mid');
+  assert.equal(parseSMF(loaded[0][0]).format,1);
+  await submit('offline');
+  assert.equal($('libRetry').hidden,false);
+  assert.match($('libMessage').textContent,/connect/);
+  assert.equal(loaded.length,1);
+  assert.equal(calls.length,4);
+});

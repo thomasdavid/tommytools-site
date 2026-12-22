@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="sequence-api" content="https://tommytools-sledge-search.thomas-d-farrell.chatgpt.site">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sledge Studio — Tommy Tools</title>
 <meta name="description" content="Search Online Sequencer, load MIDI and .sequence files, and play them on your Studiologic Sledge using one sound or a split keyboard.">
@@ -84,21 +85,18 @@
   #libToggle{margin-left:auto}
   #libMessage:not(:empty),#sourceLinks:not([hidden]),#importError:not(:empty){margin-top:8px}
   #libMessage.error,#importError{color:#ffb19f}
-  .libHelp{font-size:13px;color:var(--mute);margin:10px 0}
-  .libHelp summary{cursor:pointer;width:fit-content;color:var(--text)}
-  .libHelp p{margin:6px 0}
   #libResults:not(:empty){margin:10px 0;border:1px solid var(--line);border-radius:8px;max-height:min(41vh,385px);overflow-y:auto;scrollbar-color:#424957 var(--bg)}
-  .libItem{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:14px;align-items:center;padding:10px 12px}
+  .libItem{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:14px;align-items:center;padding:10px 12px;
+    background:transparent;color:var(--text);border-radius:0;text-align:left;width:100%}
   .libItem+.libItem{border-top:1px solid var(--line)}
-  .libItem:hover,.libItem:focus-within{background:#242933}
-  #library .libItem a{font-size:14px;font-weight:500;color:var(--text);text-decoration:none;overflow-wrap:anywhere}
-  #library .libItem a:hover{color:var(--acc);text-decoration:underline}
-  .libItem .muted{font-size:12px;overflow-wrap:anywhere}
-  .libItem time{color:var(--mute);font-variant-numeric:tabular-nums;font-size:13px}
-  #libFooter{justify-content:space-between}
-  #libState.ready{color:var(--ok)}
-  #libHelp[open]{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px}
-  #libHelp strong{color:var(--text)}
+  .libItem:hover,.libItem:focus-visible{background:#242933;outline-offset:-2px}
+  .libItem b{display:block;font:500 14px/1.35 system-ui;overflow-wrap:anywhere}
+  .libItem .muted{display:block;font:13px/1.45 system-ui;overflow-wrap:anywhere;margin-top:3px}
+  .libDuration{color:var(--mute);font-variant-numeric:tabular-nums;font-size:14px}
+  .libAction{background:#303641;border-radius:6px;padding:6px 12px;font-weight:600}
+  .libItem:hover .libAction,.libItem:focus-visible .libAction{background:var(--acc);color:#1a1300}
+  #libFooter{justify-content:space-between;gap:6px}
+  #libRetry{margin-top:8px}
   [hidden]{display:none!important}
   #sourceLinks a+a{margin-left:14px}
   :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
@@ -164,7 +162,6 @@
             <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 12h4m-1-5h6m-2 9h5m-1-13h5m-4 7h3"/></svg>
             Online Sequencer
           </label>
-          <span class="muted" id="libState"></span>
         </div>
         <form id="libForm">
           <input type="search" id="libQuery" placeholder="Song title, sequence link or ID" maxlength="160" autocomplete="off">
@@ -174,22 +171,17 @@
           </select>
           <button type="submit" class="primary" id="libSubmit">Browse</button>
         </form>
-        <div class="libRow muted" id="libFooter">
-          <a id="libOpen" target="_blank" rel="noopener noreferrer" href="https://onlinesequencer.net/sequences">Open on Online Sequencer ↗</a>
-          <div class="libRow" id="libPages" hidden>
+        <div class="libRow muted" id="libFooter" hidden>
+          <span id="libCount"></span>
+          <div class="libRow" id="libPages">
             <button type="button" class="libSmall" id="libPrev">Previous</button>
             <span id="libPage"></span>
             <button type="button" class="libSmall" id="libNext">Next</button>
           </div>
         </div>
         <div role="status" class="muted" id="libMessage"></div>
-        <div id="libResults" aria-label="Online Sequencer results"></div>
-        <details class="libHelp" id="libHelp">
-          <summary>Enable one-click loading in Studio</summary>
-          <p><a href="./sledge_search.py?v=3" download="sledge_search.py">Download the search helper</a> and run it with Python 3. It uses curl and opens Studio on this computer. Keep its window open while you search.</p>
-          <p>Already running the helper? <a id="localPlayer" href="http://127.0.0.1:38765/#local-search" target="_blank" rel="noopener noreferrer">Open Studio with search ↗</a> or <button type="button" class="libSmall" id="libConnect">Connect in this tab</button> and allow local access.</p>
-          <p>Without the helper, open a song on Online Sequencer, choose <strong>Download .mid</strong> or <strong>Export MIDI</strong>, then drop the file below.</p>
-        </details>
+        <div id="libResults" role="region" aria-label="Online Sequencer results"></div>
+        <button type="button" class="libSmall" id="libRetry" hidden>Try again</button>
       </div>
       <button id="drop">Drop a MIDI or .sequence file here, or click to choose one</button>
       <input type="file" id="file" accept=".mid,.midi,.sequence,audio/midi" style="display:none">
@@ -723,6 +715,6 @@ $('btnStop').onclick = stop;
 $('btnPanic').onclick = () => { stop(); silence(); for (let c = 0; c < 16; c++) { out.send([0xB0 | c, 64, 0]); out.send([0xB0 | c, 121, 0]); out.send([0xB0 | c, 123, 0]); out.send([0xB0 | c, 120, 0]); } setTimeout(() => out.send([0xB0 | chan, 7, 100]), 300); log('Panic sent'); };
 document.addEventListener('visibilitychange', () => { if (document.hidden && play) log('Keep this tab visible during playback: Chrome slows hidden tabs.'); });
 </script>
-<script src="./library.js?v=2"></script>
+<script src="./library.js?v=4"></script>
 </body>
 </html>

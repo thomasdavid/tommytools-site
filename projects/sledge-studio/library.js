@@ -1,28 +1,16 @@
-// Public Online Sequencer search. The Studio can also use the loopback helper
-// when a hosted search service is unavailable. Files are converted in the tab.
+// Search and import in the Song panel. Never navigate away on submit or failure.
 const library = (() => {
-  const site = 'https://onlinesequencer.net';
   const local = 'http://127.0.0.1:38765';
-  const hosted = document.querySelector('meta[name="sequence-api"]')?.content || '';
-  const input = $('libQuery'), order = $('libOrder'), results = $('libResults');
+  const hosted = document.querySelector('meta[name="sequence-api"]')?.content;
   const localStart = location.origin === local;
-  let base = hosted, active = null, page = 1, more = false;
-  const idPattern = /^[1-9]\d{0,8}$/;
-  const sequenceId = q => {
-    if (idPattern.test(q)) return q;
-    return q.match(/^(?:https?:\/\/)?(?:www\.)?onlinesequencer\.net\/(?:embed\/)?([1-9]\d{0,8})\/?(?:[?#].*)?$/i)?.[1];
-  };
+  const input = $('libQuery'), order = $('libOrder'), results = $('libResults');
+  const base = localStart ? local : hosted;
+  let active = null, page = 1, more = false, retry = null;
   const query = () => input.value.trim();
-  function externalURL(number = 1) {
-    const q = query(), id = sequenceId(q);
-    if (id) return site + '/' + id;
-    const u = new URL('/sequences', site);
-    if (q) u.searchParams.set('search', q);
-    if (order.value === 'popular') u.searchParams.set('sort','2');
-    if (q || order.value === 'popular') u.searchParams.set('date','4');
-    if (q) u.searchParams.set('type','3');
-    if (number > 1) u.searchParams.set('page', number);
-    return u.href;
+  const validId = id => /^[1-9]\d{0,8}$/.test(id);
+  function sequenceId(q) {
+    if (validId(q)) return q;
+    return q.match(/^(?:https?:\/\/)?(?:www\.)?onlinesequencer\.net\/(?:embed\/)?([1-9]\d{0,8})\/?(?:[?#].*)?$/i)?.[1];
   }
   function message(text, error = false) {
     $('libMessage').textContent = text;
@@ -30,21 +18,15 @@ const library = (() => {
   }
   function refresh() {
     const id = sequenceId(query());
-    $('libState').textContent = base === local ? 'Local search connected' : base ? '' : 'Opens in a new tab';
-    $('libState').classList.toggle('ready', base === local);
-    $('libHelp').hidden = !!base && !$('libMessage').classList.contains('error');
-    $('libSubmit').textContent = (id ? (base ? 'Load' : 'Open') : query() ? 'Search' : 'Browse') + (base ? '' : ' ↗');
+    $('libSubmit').textContent = id ? 'Load' : query() ? 'Search' : 'Browse';
     $('libSubmit').disabled = !!active;
     order.disabled = !!id;
-    $('libOpen').href = externalURL(page);
-    $('libOpen').hidden = !base;
-    $('libPages').hidden = !results.childElementCount;
+    $('libFooter').hidden = !results.childElementCount;
     $('libPage').textContent = 'Page ' + page;
     $('libPrev').disabled = !!active || page <= 1;
     $('libNext').disabled = !!active || !more;
-    $('localPlayer').href = local + '/#' + new URLSearchParams({q:query(), order:order.value});
-    $('libConnect').disabled = !!active;
-    results.querySelectorAll('button').forEach(button => button.disabled = !!active);
+    $('libRetry').disabled = !!active;
+    for (const button of results.children) button.disabled = !!active;
     results.setAttribute('aria-busy', String(!!active));
   }
   function cancel() {
@@ -58,7 +40,9 @@ const library = (() => {
     cancel();
     page = 1;
     more = false;
+    retry = null;
     results.replaceChildren();
+    $('libRetry').hidden = true;
     message('');
     refresh();
   }
@@ -69,117 +53,98 @@ const library = (() => {
     if (show) input.focus();
     else cancel();
   }
-  async function request(url, status, done) {
+  async function fetchData(url, controller) {
+    const timeout = setTimeout(() => controller.abort(), 33000);
+    try {
+      const response = await fetch(url, {signal:controller.signal, credentials:'omit', referrerPolicy:'no-referrer'});
+      const json = response.headers.get('Content-Type')?.includes('application/json');
+      const payload = json ? await response.json() : new Uint8Array(await response.arrayBuffer());
+      if (!response.ok) throw new Error(payload.error || 'Could not retrieve this sequence.');
+      return {payload, response};
+    } finally { clearTimeout(timeout); }
+  }
+  async function request(path, status, done) {
     cancel();
     const controller = active = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), url.endsWith('/health') ? 12000 : 34000);
+    retry = () => request(path, status, done);
+    $('libRetry').hidden = true;
     message(status);
     refresh();
     try {
-      const response = await fetch(url, {signal: controller.signal, credentials:'omit', referrerPolicy:'no-referrer'});
-      const json = response.headers.get('Content-Type')?.includes('application/json');
-      const payload = json ? await response.json() : new Uint8Array(await response.arrayBuffer());
+      const data = await fetchData(base + path, controller);
       if (controller !== active) return;
-      if (!response.ok) throw new Error(payload.error || 'Unable to load this sequence.');
       message('');
-      done(payload, response);
-    } catch (e) {
+      done(data.payload, data.response);
+    } catch (error) {
       if (controller !== active) return;
-      if (e.name === 'AbortError' && url.endsWith('/health')) {
-        $('libHelp').open = true;
-        message('Could not connect in this tab. Open Studio with search using the link below.', true);
-      }
-      else if (e.name === 'AbortError') message('The request timed out. Please try again.', true);
-      else if (e instanceof TypeError && url.startsWith(local + '/')) {
-        base = hosted;
-        results.replaceChildren();
-        $('libHelp').open = true;
-        message('Local search is unavailable. Restart the helper or search on Online Sequencer.', true);
-      } else {
-        message(e instanceof TypeError ? 'Search is unavailable. Open Online Sequencer directly or try again.' : e.message, true);
-      }
+      $('libRetry').hidden = false;
+      message(error.name === 'AbortError' ? 'The request timed out. Please try again.' :
+        error instanceof TypeError ? 'Could not connect to search. Please try again.' : error.message, true);
     } finally {
-      clearTimeout(timeout);
       if (active === controller) { active = null; refresh(); }
     }
   }
   function load(item) {
-    if (!idPattern.test(item.id)) return;
+    if (!validId(item.id)) return;
     const requestId = ++songRequest;
-    request(base + '/sequence/' + item.id, 'Loading ' + (item.title || 'sequence ' + item.id) + '…', (data, response) => {
+    request('/sequence/' + item.id, 'Loading ' + (item.title || 'sequence ' + item.id) + '…', (data, response) => {
       if (requestId !== songRequest) return;
       if (!(data instanceof Uint8Array)) throw new Error('No sequence data received.');
       const title = decodeURIComponent(response.headers.get('X-Sequence-Title') || '') || item.title || 'Sequence ' + item.id;
-      const name = title.replace(/\.midi?$/i,'') + '.mid';
-      loadSong(SequenceMidi.convert(data), name, item);
+      loadSong(SequenceMidi.convert(data), title.replace(/\.midi?$/i,'') + '.mid', item);
       $('libToggle').focus({preventScroll:true});
     });
   }
   function row(item) {
-    const div = document.createElement('div'), label = document.createElement('div');
-    const title = document.createElement('a'), sub = document.createElement('div');
-    const time = document.createElement('time'), button = document.createElement('button');
-    div.className = 'libItem';
-    title.href = site + '/' + item.id;
-    title.target = '_blank';
-    title.rel = 'noopener noreferrer';
+    const button = document.createElement('button');
+    const label = document.createElement('span'), title = document.createElement('b');
+    const sub = document.createElement('span'), time = document.createElement('span');
+    const action = document.createElement('span');
+    button.className = 'libItem';
+    button.type = 'button';
     title.textContent = item.title || 'Sequence ' + item.id;
-    title.title = 'Open on Online Sequencer';
     sub.className = 'muted';
     sub.textContent = [item.author || 'Anonymous', item.notes && item.notes + ' notes'].filter(Boolean).join(' · ');
+    time.className = 'libDuration';
     time.textContent = item.duration || '';
-    button.textContent = 'Load';
-    button.className = 'libSmall';
-    button.setAttribute('aria-label', 'Load ' + title.textContent);
+    action.className = 'libAction';
+    action.textContent = 'Load';
+    button.setAttribute('aria-label', 'Load ' + title.textContent + ' · ' + sub.textContent + ' · ' + time.textContent);
     button.onclick = () => load(item);
     label.append(title, sub);
-    div.append(label, time, button);
-    return div;
+    button.append(label, time, action);
+    return button;
   }
   function search(number = 1) {
     const q = query(), id = sequenceId(q);
-    if (!id && /^(?:https?:\/\/|(?:www\.)?onlinesequencer\.net\/)/i.test(q)) {
+    if (id) return load({id});
+    if (/^(?:https?:\/\/|(?:www\.)?onlinesequencer\.net\/)/i.test(q)) {
       message('Use a song link such as https://onlinesequencer.net/516967.', true);
       return;
     }
-    if (!base) {
-      window.open(externalURL(number), '_blank', 'noopener,noreferrer');
-      $('libHelp').open = true;
-      return;
-    }
-    if (id) return load({id});
     const params = new URLSearchParams({q, order:order.value, page:number});
-    request(base + '/search?' + params, 'Searching Online Sequencer…', data => {
+    request('/search?' + params, 'Searching Online Sequencer…', data => {
       if (!Array.isArray(data.items)) throw new Error('No readable results received.');
-      const items = data.items.filter(item => idPattern.test(item.id));
+      const items = data.items.filter(item => validId(item.id));
       page = number;
       more = !!data.more;
       results.replaceChildren(...items.map(row));
       results.scrollTop = 0;
-      message(items.length ? '' : 'No sequences found. Try a shorter title or a different spelling.');
-    });
-  }
-  function connectLocal() {
-    request(local + '/health', 'Connecting to local search…', data => {
-      if (data.service !== 'sledge-search') throw new Error('The search helper is unavailable.');
-      base = local;
-      $('libHelp').open = false;
-      queueMicrotask(() => search());
+      $('libCount').textContent = items.length + (items.length === 1 ? ' sequence' : ' sequences') + ' on this page';
+      if (!items.length) message('No sequences found. Try a shorter title or a different spelling.');
     });
   }
   $('libForm').onsubmit = e => { e.preventDefault(); search(); };
   $('libToggle').onclick = () => expand($('library').hidden);
   $('libPrev').onclick = () => search(page - 1);
   $('libNext').onclick = () => search(page + 1);
-  $('libConnect').onclick = connectLocal;
+  $('libRetry').onclick = () => retry?.();
   input.oninput = reset;
-  order.onchange = () => { reset(); if (base) search(); };
-  if (localStart) {
-    const params = new URLSearchParams(location.hash.slice(1));
-    input.value = (params.get('q') || '').slice(0,160);
-    if (params.get('order') === 'newest') order.value = 'newest';
-  }
+  order.onchange = () => { reset(); search(); };
+  const params = new URLSearchParams(location.hash.slice(1));
+  input.value = (params.get('q') || '').slice(0,160);
+  if (params.get('order') === 'newest') order.value = 'newest';
   refresh();
-  if (localStart || location.hash === '#local-search') connectLocal();
+  if (localStart || query() || location.hash === '#local-search') search();
   return {cancel, collapse: () => expand(false)};
 })();

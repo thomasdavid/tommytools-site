@@ -12,6 +12,12 @@ const SequenceMidi = (() => {
     'Piano','Choir','Alto sax','Synth pluck','Upright piano','Flute'
   ];
   const drums = new Set([2,31,36,39,40,42,53,60,64]);
+  // General MIDI program numbers (1–128) by Online Sequencer instrument ID.
+  const programs = [
+    5,26,1,91,28,34,85,104,1,61,58,41,43,81,81,82,81,7,47,14,46,115,105,74,
+    67,4,11,39,20,37,89,119,27,108,12,29,1,39,31,1,1,1,1,6,31,43,41,49,33,
+    28,61,58,91,1,34,91,40,91,25,53,1,62,3,20,1,1,53,67,85,1,74
+  ];
   // The non-standard kits place their sounds on adjacent keys.
   const kits = {
     36: [27,35,36,35,39,39,38,38,37,42,46,51,41,43,48,50,56,80,32],
@@ -65,9 +71,8 @@ const SequenceMidi = (() => {
     while ((n >>>= 7)) result.unshift((n & 127) | 128);
     return result;
   }
-  function track(events) {
+  function track(events, body = []) {
     events.sort((a,b) => a[0] - b[0] || a[1] - b[1]);
-    const body = [];
     let prev = 0;
     for (const [tick, ...event] of events) {
       body.push(...delta(tick - prev), ...event);
@@ -122,11 +127,15 @@ const SequenceMidi = (() => {
       if (!Number.isInteger(key) || key < 0 || key > 127) continue;
       if (!voices.has(id)) {
         if (voices.size >= 128) throw new Error('This sequence exceeds 128 parts.');
-        const ch = drum ? 9 : channel++ % 15;
+        let ch = drum ? 9 : channel++ % 15;
+        if (!drum && ch >= 9) ch++;
         const custom = opt[15] instanceof Uint8Array ? new TextDecoder().decode(opt[15].subarray(0,120)) : '';
         const label = custom.replace(/[^\x20-\x7e]/g,'').trim() || (names[base] || 'Instrument ' + base) +
           (id >= 10000 ? ' ' + (1 + Math.floor(id / 10000)) : '');
-        voices.set(id, {ch: !drum && ch >= 9 ? ch + 1 : ch, events:[[0,255,3,label.length,...ascii(label)]]});
+        // Write the patch before any tick-zero notes, even in a saved .mid.
+        const header = [0,255,3,label.length,...ascii(label)];
+        if (!drum) header.push(0, 0xC0 | ch, (programs[base] || 1) - 1);
+        voices.set(id, {ch, header, events:[]});
       }
       const {ch, events} = voices.get(id);
       events.push([start,144 | ch,key,Math.max(1,Math.min(127,Math.round(volume * 50)))], [end,128 | ch,key,0]);
@@ -139,7 +148,7 @@ const SequenceMidi = (() => {
     }
     const chunks = [
       new Uint8Array([...ascii('MThd'),0,0,0,6,0,1,...bytes(voices.size + 1),...bytes(384)]),
-      track(timing), ...Array.from(voices.values(), v => track(v.events))
+      track(timing), ...Array.from(voices.values(), v => track(v.events, v.header))
     ];
     const result = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
     let offset = 0;

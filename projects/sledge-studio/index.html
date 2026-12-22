@@ -5,7 +5,7 @@
 <meta name="sequence-api" content="https://tommytools-sledge-search.thomas-d-farrell.chatgpt.site">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sledge Studio — Tommy Tools</title>
-<meta name="description" content="Search Online Sequencer, load MIDI and .sequence files, and play them on your Studiologic Sledge using one sound or a split keyboard.">
+<meta name="description" content="Search Online Sequencer, load MIDI and .sequence files, and play them with built-in General MIDI sounds or your Studiologic Sledge.">
 <link rel="icon" type="image/png" href="/611e7a94-79a0-4794-a9b9-d9aaa719858f.png">
 <style>
   :root{--bg:#121418;--panel:#1b1e25;--line:#2b2f39;--text:#e9eaee;--mute:#9aa1ad;--acc:#f2b33d;--lo:#4aa3ff;--up:#ff6b5e;--ok:#3ecf8e}
@@ -18,6 +18,9 @@
   #conn{margin-left:auto;display:flex;align-items:center;gap:10px;color:var(--mute);font-size:14px}
   .dot{width:10px;height:10px;border-radius:50%;background:#555;display:inline-block}
   .dot.on{background:var(--ok)}
+  .dot.local{background:var(--acc)}
+  #volume{min-width:80px;flex:1;accent-color:var(--acc);padding:0}
+  #volumeValue{min-width:38px;text-align:right;font-variant-numeric:tabular-nums}
   main{display:grid;grid-template-columns:340px minmax(0,1fr);gap:18px;padding:18px 22px;max-width:1300px}
   section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
   h2{font-size:13px;text-transform:uppercase;letter-spacing:1px;color:var(--mute);margin:0 0 12px}
@@ -120,13 +123,22 @@
 <header>
   <a href="/" style="color:var(--mute);text-decoration:none;font-size:14px">← Tommy Tools</a>
   <h1>SLEDGE <span>STUDIO</span></h1>
-  <div id="conn"><span class="dot" id="dot"></span><span id="connText">Not connected</span><button class="primary" id="btnConnect">Connect</button></div>
+  <div id="conn"><span class="dot local" id="dot"></span><span id="connText" role="status">Built-in MIDI</span><button class="primary" id="btnConnect">Connect Sledge</button></div>
 </header>
-<div id="nomidi">This browser can't talk to MIDI devices. Open this page in Chrome or Edge on a computer, with the Sledge connected by USB.</div>
-<nav id="tabs"><button id="tabSingle" class="active">Single instrument</button><button id="tabSplit">Split keyboard</button></nav>
+<div id="nomidi">Built-in sounds are available. To connect a Sledge by USB, open Studio in Chrome or Edge on a computer.</div>
+<nav id="tabs"><button id="tabSingle" class="active">Song instruments</button><button id="tabSplit">Split keyboard</button></nav>
 <main>
   <div style="display:flex;flex-direction:column;gap:18px">
-    <section>
+    <section id="browserOutput">
+      <h2>Built-in MIDI</h2>
+      <div class="row">
+        <label for="volume">Volume</label>
+        <input type="range" min="0" max="100" value="70" id="volume">
+        <output id="volumeValue" for="volume" class="muted">70%</output>
+      </div>
+      <div class="muted">Play through your speakers or headphones. Connect a Sledge to use its presets.</div>
+    </section>
+    <section id="hardwareOutput" hidden>
       <h2>Preset</h2>
       <div id="presetName">—</div>
       <div class="row" style="margin-top:8px">
@@ -145,9 +157,9 @@
     </section>
     <section id="splitSection" class="hide">
       <h2>Split</h2>
-      <div class="row"><span class="muted" style="width:92px">Split preset</span><input type="number" id="splitPreset" min="1" max="999" placeholder="e.g. 900"><button id="btnSplitSel" disabled>Select</button></div>
+      <div id="splitPresetRow" class="row hide"><span class="muted" style="width:92px">Split preset</span><input type="number" id="splitPreset" min="1" max="999" placeholder="e.g. 900"><button id="btnSplitSel" disabled>Select</button></div>
       <div class="row"><span class="muted" style="width:92px">Split note</span><select id="splitNote"></select><button id="btnLearn" disabled title="Press a key on the Sledge to set the split point">Learn</button></div>
-      <div class="muted">Build the split on the Sledge (hold the split key, type the upper sound's number), store it, then enter that preset number here. Lower part plays below the split note, upper part from it upwards.</div>
+      <div id="splitHelp" class="muted" hidden>Build the split on the Sledge (hold the split key, type the upper sound's number), store it, then enter that preset number here. Lower part plays below the split note, upper part from it upwards.</div>
     </section>
   </div>
   <div style="display:flex;flex-direction:column;gap:18px">
@@ -271,7 +283,7 @@ function songParts(smf) {
       for (const e of notes) { lo = Math.min(lo, e.note); hi = Math.max(hi, e.note); }
       const prog = (evs.find(e => e.kind === 'prog') || {}).val;
       const label = (tr.name || ('Track ' + (ti + 1))) + (byCh.size > 1 || smf.format === 0 ? ' · ch ' + (ch + 1) : '');
-      const drum = ch === 9 || /drum|perc|kick|snare|hat|rim\b|cymbal|\btom|clap|crash|ride/i.test(tr.name || '') || hi < 24;
+      const drum = ch === 9 || (prog === undefined && (/\b(drums?|drumkit|percussion|perc|kick|snare|hi.?hat|hat|rim|cymbal|toms?|clap|crash|ride)\b/i.test(tr.name || '') || hi < 24));
       parts.push({ id: ti + ':' + ch, label, ch, drum, events: evs, count: notes.length, lo, hi, prog });
     }
   });
@@ -299,7 +311,8 @@ function autoShift(part, role, split) {
   return 0;
 }
 
-// Build the timed message list: [ms, [status, d1, d2], partIndex] on one MIDI channel.
+// Timed MIDI messages [ms, message, partIndex]. For browser note-ons append
+// the program and duration so each part has its own sound, even after a seek.
 // The sustain pedal is NOT sent to the synth (the Sledge 2.5.2 layers repeated notes under
 // the pedal and leaves them hanging). Instead, pedal-held notes are kept sounding here and
 // released when the pedal would have lifted, and a note is always stopped before it is
@@ -310,13 +323,15 @@ function buildEvents(smf, parts, cfg, outCh) {
     const p = parts[pi];
     const role = cfg[p.id] && cfg[p.id].role; if (!role || role === 'off') continue;
     const shift = cfg[p.id].shift || 0;
+    let program = 0;
     for (const e of p.events) {
+      if (e.kind === 'prog') { program = e.val & 127; continue; }
       const ms = toMs(e.tick);
       if (e.kind === 'on' || e.kind === 'off') {
         let n = e.note + shift; while (n > 127) n -= 12; while (n < 0) n += 12;
         if (role === 'lower') while (n >= cfg.__split && n - 12 >= 0) n -= 12;
         if (role === 'upper') while (n < cfg.__split && n + 12 <= 127) n += 12;
-        raw.push(e.kind === 'on' ? { ms, k: 2, n, v: e.vel, pi } : { ms, k: 0, n, pi });
+        raw.push(e.kind === 'on' ? { ms, k: 2, n, v: e.vel, pi, program } : { ms, k: 0, n, pi });
       } else if (e.kind === 'sus' && cfg.__sustain) {
         raw.push({ ms, k: 1, down: e.val >= 64, pi });
       }
@@ -326,27 +341,43 @@ function buildEvents(smf, parts, cfg, outCh) {
   raw.sort((a, b) => a.ms - b.ms || a.k - b.k);
   const out = [], sounding = new Map(), pedal = new Set(), deferred = new Map(), held = new Map();
   const heldKey = (pi, n) => pi + ':' + n;
-  const off = (ms, n, pi) => { out.push([ms, [0x80 | st, n, 0], pi]); sounding.delete(n); };
+  // The Sledge shares a single channel. Browser voices are independent by part.
+  const key = cfg.__browser ? heldKey : (_, n) => n;
+  const off = (ms, note) => {
+    const n = note[1][1], pi = note[2];
+    if (cfg.__browser) note[4] = ms - note[0];
+    out.push([ms, [0x80 | st, n, 0], pi]);
+    sounding.delete(key(pi, n));
+  };
   for (const r of raw) {
     if (r.k === 2) {
-      if (sounding.has(r.n)) off(r.ms, r.n, sounding.get(r.n));       // never stack the same pitch
-      out.push([r.ms, [0x90 | st, r.n, r.v], r.pi]); sounding.set(r.n, r.pi);
+      const id = key(r.pi, r.n);
+      if (sounding.has(id)) off(r.ms, sounding.get(id));
+      const note = [r.ms, [0x90 | st, r.n, r.v], r.pi];
+      if (cfg.__browser) note.push(r.program);
+      out.push(note); sounding.set(id, note);
       held.set(heldKey(r.pi, r.n), (held.get(heldKey(r.pi, r.n)) || 0) + 1);
     } else if (r.k === 0) {
       const hk = heldKey(r.pi, r.n); const c = (held.get(hk) || 0) - 1; if (c > 0) held.set(hk, c); else held.delete(hk);
       if (pedal.has(r.pi)) { if (!deferred.has(r.pi)) deferred.set(r.pi, new Set()); deferred.get(r.pi).add(r.n); }
-      else if (sounding.get(r.n) === r.pi) off(r.ms, r.n, r.pi);
+      else {
+        const note = sounding.get(key(r.pi, r.n));
+        if (note?.[2] === r.pi) off(r.ms, note);
+      }
     } else {
       if (r.down) pedal.add(r.pi);
       else if (pedal.has(r.pi)) {
         pedal.delete(r.pi);
-        for (const n of deferred.get(r.pi) || []) if (!held.has(heldKey(r.pi, n)) && sounding.get(n) === r.pi) off(r.ms, n, r.pi);
+        for (const n of deferred.get(r.pi) || []) {
+          const note = sounding.get(key(r.pi, n));
+          if (!held.has(heldKey(r.pi, n)) && note?.[2] === r.pi) off(r.ms, note);
+        }
         deferred.delete(r.pi);
       }
     }
   }
   const endMs = out.length ? out[out.length - 1][0] : 0;
-  for (const [n, pi] of [...sounding]) off(endMs + 400, n, pi);              // nothing left hanging at the end
+  for (const note of sounding.values()) off(endMs + 400, note);
   if (out.length) { const t0 = out[0][0]; if (t0 > 500) for (const e of out) e[0] -= t0 - 300; }
   return out;
 }
@@ -367,18 +398,25 @@ function rollNotes(ev) {
 if (typeof module !== 'undefined') module.exports = { parseSMF, songParts, tickToMsFn, autoShift, buildEvents, rollNotes };
 
 </script>
-<script src="./sequence-midi.js?v=1"></script>
+<script src="./sequence-midi.js?v=2"></script>
+<script src="./midi-bank.js?v=1"></script>
+<script src="./browser-midi.js?v=1"></script>
 <script>
 const $ = id => document.getElementById(id);
 const NOTE = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 const nname = n => NOTE[n % 12] + (Math.floor(n / 12) - 1);
 let acc = null, out = null, inp = null, chan = 7;
 let smf = null, parts = [], presetNames = [];
-let mode = 'single'; const cfgs = { single: {}, split: {} };
-const cfgOf = () => cfgs[mode];
+let mode = 'single'; const cfgs = { single: {}, split: {}, browser: {} };
+const cfgOf = () => !out && mode === 'single' ? cfgs.browser : cfgs[mode];
+let audio = null;
 let play = null; // {timer, ev, start, k, len, loop}
 const log = t => { const l = $('log'); l.textContent = (new Date().toLocaleTimeString() + '  ' + t + '\n' + l.textContent).slice(0, 2000); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+$('volume').oninput = () => {
+  $('volumeValue').textContent = $('volume').value + '%';
+  audio?.setVolume(+$('volume').value / 100);
+};
 
 // ---------- setup controls ----------
 for (let n = 36; n <= 96; n++) { const o = document.createElement('option'); o.value = n; o.textContent = nname(n) + '  (' + n + ')'; if (n === 60) o.selected = true; $('splitNote').append(o); }
@@ -389,24 +427,68 @@ const split = () => +$('splitNote').value;
 if (!navigator.requestMIDIAccess) { $('nomidi').style.display = 'block'; $('btnConnect').disabled = true; }
 
 // ---------- connection ----------
-$('btnConnect').onclick = async () => {
-  try {
-    try { acc = await navigator.requestMIDIAccess({ sysex: true }); } catch (e) { acc = await navigator.requestMIDIAccess(); log('System-exclusive access refused: preset names unavailable.'); }
-    out = [...acc.outputs.values()].find(p => /sledge/i.test(p.name));
-    inp = [...acc.inputs.values()].find(p => /sledge/i.test(p.name));
-    if (!out || !inp) { setConn(false, 'Sledge not found. Check USB and power, then Connect again.'); return; }
-    await out.open(); await inp.open();
+function useOutput(access, output, input) {
+  if (out === output) return;
+  const wasPlaying = !!play;
+  if (acc) acc.onstatechange = null;
+  if (inp) inp.onmidimessage = null;
+  if (out) {
+    // Drop a lost port before stopping so no cleanup is sent to a closed device.
+    try { out.clear(); allNotesOff(); } catch {}
+    out.close?.().catch(() => {});
+    inp.close?.().catch(() => {});
+    out = null;
+  }
+  stop();
+  scanning = false;
+  learnCb = null;
+  for (const w of waiters) w.res(null);
+  waiters = [];
+  acc = access; out = output; inp = input;
+  if (out) {
     inp.onmidimessage = onMidi;
-    acc.onstatechange = e => { if (e.port.name && /sledge/i.test(e.port.name) && e.port.state === 'disconnected') { setConn(false, 'Sledge disconnected'); } };
-    setConn(true, 'Connected');
-    ['btnSelect','btnRead','btnPrev','btnNext','btnScan','btnSplitSel','btnLearn','btnPanic'].forEach(id => $(id).disabled = false);
-    $('btnPlay').disabled = !smf;
+    acc.onstatechange = e => {
+      if ((e.port === output || e.port === input) && e.port.state === 'disconnected') {
+        useOutput(null, null, null);
+      }
+    };
+  }
+  $('dot').className = out ? 'dot on' : 'dot local';
+  $('connText').textContent = out ? 'Sledge connected' : 'Built-in MIDI';
+  $('btnConnect').textContent = out ? 'Disconnect' : 'Connect Sledge';
+  $('browserOutput').hidden = !!out;
+  $('hardwareOutput').hidden = !out;
+  $('splitHelp').hidden = !out;
+  $('splitPresetRow').classList.toggle('hide', !out);
+  $('tabSingle').textContent = out ? 'Single instrument' : 'Song instruments';
+  $('btnLearn').textContent = 'Learn';
+  $('presetName').textContent = '—';
+  for (const id of ['btnSelect','btnRead','btnPrev','btnNext','btnScan','btnSplitSel','btnLearn']) $(id).disabled = !out;
+  $('btnPanic').disabled = !out && !smf;
+  if (smf) renderParts();
+  log((out ? 'Using Sledge.' : 'Using built-in MIDI.') + (wasPlaying ? ' Press Play to restart.' : ''));
+}
+$('btnConnect').onclick = async () => {
+  if (out) { useOutput(null, null, null); return; }
+  $('btnConnect').disabled = true;
+  try {
+    let access;
+    try { access = await navigator.requestMIDIAccess({ sysex: true }); } catch (e) { access = await navigator.requestMIDIAccess(); log('System-exclusive access refused. Preset names unavailable.'); }
+    const sledge = p => /sledge/i.test(p.name) && p.state !== 'disconnected';
+    const output = [...access.outputs.values()].find(sledge);
+    const input = [...access.inputs.values()].find(sledge);
+    if (!output || !input) { log('Sledge not found. Using built-in MIDI. Check USB and power, then connect again.'); return; }
+    await output.open(); await input.open();
+    if (!sledge(output) || !sledge(input)) throw new Error('Sledge disconnected.');
+    useOutput(access, output, input);
+    if (!access.sysexEnabled) { $('btnRead').disabled = $('btnScan').disabled = true; return; }
     const id = await sysexRequest([0xF0,0x7E,0x7F,0x06,0x01,0xF7], d => d[1] === 0x7E && d[3] === 0x06 && d[4] === 0x02, 1500);
-    if (id) { const v = String.fromCharCode(...id.slice(10, 14)); setConn(true, 'Connected · engine ' + v); } else log('No reply to identity request (USB return path?).');
+    if (output !== out) return;
+    if (id) { const v = String.fromCharCode(...id.slice(10, 14)); $('connText').textContent = 'Sledge connected · engine ' + v; } else log('No reply to identity request (USB return path?).');
     readCurrent();
-  } catch (e) { setConn(false, 'Could not connect: ' + e.message); }
+  } catch (e) { log('Could not connect. ' + e.message + ' Using built-in MIDI.'); }
+  finally { $('btnConnect').disabled = false; }
 };
-function setConn(on, t) { $('dot').className = 'dot' + (on ? ' on' : ''); $('connText').textContent = t; }
 
 // ---------- incoming MIDI ----------
 let waiters = [], learnCb = null;
@@ -416,7 +498,8 @@ function onMidi(e) {
   if (learnCb && (d[0] & 0xF0) === 0x90 && d[2] > 0) { const cb = learnCb; learnCb = null; cb(d[1]); }
 }
 function sysexRequest(msg, match, timeout = 600) {
-  return new Promise(res => { const w = { match, res }; waiters.push(w); try { out.send(msg); } catch (e) { res(null); return; }
+  if (!out || !acc?.sysexEnabled) return Promise.resolve(null);
+  return new Promise(res => { const w = { match, res }; try { out.send(msg); } catch (e) { res(null); return; } waiters.push(w);
     setTimeout(() => { if (waiters.includes(w)) { waiters = waiters.filter(x => x !== w); res(null); } }, timeout); });
 }
 const isSoundDump = d => d.length > 300 && d[1] === 0x3E && d[4] === 0x10;
@@ -429,7 +512,9 @@ function selectPreset(n) {
   out.send([0xB0 | chan, 0, i >> 7]); out.send([0xB0 | chan, 32, 0]); out.send([0xC0 | chan, i & 127]);
 }
 async function readCurrent() {
+  const output = out;
   const d = await sysexRequest([0xF0,0x3E,0x15,0x00,0x00,0x7F,0x00,0x7F,0xF7], isSoundDump, 1200);
+  if (!out || out !== output) return;
   $('presetName').textContent = d ? dumpName(d) : '(name not available)';
 }
 $('btnSelect').onclick = async () => { selectPreset(+$('presetNum').value); await sleep(700); readCurrent(); };
@@ -491,7 +576,7 @@ function loadSong(data, name, source) {
     if (!nextParts.length) throw new Error('This file has no playable notes.');
     stop();
     smf = parsed;
-    parts = nextParts; cfgs.single = {}; cfgs.split = {}; roll.view = 0;
+    parts = nextParts; cfgs.single = {}; cfgs.split = {}; cfgs.browser = {}; roll.view = 0;
     const mel = parts.filter(p => !p.drum && p.count > 2);
     // Short patterns and drum-only sequences should still be playable.
     if (source && !mel.length) mel.push(...parts.filter(p => !p.drum));
@@ -503,6 +588,8 @@ function loadSong(data, name, source) {
       const melodic = enabled.has(p);
       // single instrument: every melodic part on, drums off, no octave changes
       cfgs.single[p.id] = { role: melodic ? 'on' : 'off', shift: 0 };
+      // Share musical edits, but only enable drums and short parts by default locally.
+      cfgs.browser[p.id] = melodic ? cfgs.single[p.id] : { role: 'on', shift: 0 };
       // split keyboard: lowest-sounding part -> lower, others -> upper, shifted to their side
       const role = !melodic ? 'off' : (mel.length === 1 ? 'upper' : (p === lowest || med(p) < 48 ? 'lower' : 'upper'));
       cfgs.split[p.id] = { role, shift: role === 'off' ? 0 : autoShift(p, role, split()) };
@@ -523,20 +610,22 @@ function loadSong(data, name, source) {
       save.href = URL.createObjectURL(new Blob([data], {type:'audio/midi'}));
       save.download = name.replace(/[\\/:*?"<>|]/g,'-');
     }
-    renderParts(); $('btnPlay').disabled = !out;
+    renderParts(); $('btnPlay').disabled = false; $('btnPanic').disabled = false;
     library.collapse();
-    log('Loaded ' + name + (out ? '' : ' · Connect the Sledge to play.'));
+    log('Loaded ' + name + (out ? ' · Sledge' : ' · Built-in MIDI'));
 }
 
 function renderParts() {
   const tb = $('parts').querySelector('tbody'); tb.innerHTML = '';
   const cfg = cfgOf();
   $('parts').style.display = parts.length ? '' : 'none'; $('legend').style.display = parts.length && mode === 'split' ? '' : 'none';
-  $('modeHint').textContent = !parts.length ? '' : mode === 'single' ? 'All parts play on the current preset. Turn parts on or off, or move them by octaves.' : 'Lower parts play on the split’s lower sound, upper parts on its upper sound.';
+  $('modeHint').textContent = !parts.length ? '' : !out ?
+    (mode === 'single' ? 'Playing through built-in General MIDI instruments.' : 'Preview the split with built-in MIDI sounds.') :
+    (mode === 'single' ? 'All parts play on the current preset. Turn parts on or off, or move them by octaves.' : 'Lower parts play on the split’s lower sound, upper parts on its upper sound.');
   const sp = split(), pct = n => Math.max(0, Math.min(100, (n - 21) / (108 - 21) * 100));
   for (const p of parts) {
     const c = cfg[p.id]; const tr = document.createElement('tr');
-    const name = document.createElement('td'); name.textContent = p.label + (p.drum ? ' (drums)' : '');
+    const name = document.createElement('td'); name.textContent = p.label + (p.drum && !/drum/i.test(p.label) ? ' (drums)' : '');
     const cnt = document.createElement('td'); cnt.textContent = p.count; cnt.className = 'muted';
     const roles = document.createElement('td'); const rb = document.createElement('div'); rb.className = 'rolebtns';
     const choices = mode === 'single' ? [['on','On'],['off','Off']] : [['lower','Lower'],['upper','Upper'],['off','Off']];
@@ -563,7 +652,7 @@ function renderParts() {
 }
 
 // ---------- playback ----------
-function events() { const c = Object.assign({}, cfgOf(), { __split: split(), __sustain: $('sustain').checked }); return buildEvents(smf, parts, c, chan); }
+function events() { const c = Object.assign({}, cfgOf(), { __split: split(), __sustain: $('sustain').checked, __browser: !out }); return buildEvents(smf, parts, c, chan); }
 const LOOK = 600;          // how far ahead notes are handed to the browser (ms)
 let ticker = null;         // worker-based timer: keeps running when the page is busy or hidden
 function startTicker(fn) {
@@ -575,19 +664,62 @@ function startTicker(fn) {
 }
 function stopTicker() { if (ticker) { clearInterval(ticker.iv); if (ticker.w) ticker.w.terminate(); ticker = null; } }
 let quietUntil = 0;        // after a stop, nothing new starts until the queued notes have drained
+let starting = 0;
 function start(fromMs = 0) {
-  const ev = events(); if (!ev.length) { log('Nothing to play: all parts are Off.'); return; }
+  const request = ++starting;
+  if (!out) {
+    const failed = () => {
+      if (request === starting) {
+        stop();
+        log('Could not start built-in MIDI. Check browser audio permissions and try Play again.');
+      }
+    };
+    try {
+      if (!audio || audio.ctx.state === 'closed') {
+        const Context = window.AudioContext || window.webkitAudioContext;
+        audio = new BrowserMidi(new Context(), MidiBank);
+        $('volume').oninput();
+      }
+      if (audio.ctx.state !== 'running') {
+        $('btnStop').disabled = false;
+        audio.ctx.resume().then(() => {
+          if (request === starting) begin(fromMs);
+        }, failed);
+        return;
+      }
+    } catch { failed(); return; }
+  }
+  begin(fromMs);
+}
+function begin(fromMs) {
+  const ev = events(); if (!ev.length) { stop(); log('All parts are off. Enable a part to play.'); return; }
   const len = ev[ev.length - 1][0] + 1200;
-  let k = ev.findIndex(e => e[0] >= fromMs); if (k < 0) k = 0;
-  const t0 = Math.max(performance.now() + 250, quietUntil + 50);
+  if (fromMs >= len) fromMs = 0;
+  let k = ev.findIndex(e => e[0] >= fromMs);
+  if (k < 0) { k = 0; fromMs = 0; }
+  const t0 = out ? Math.max(performance.now() + 250, quietUntil + 50) : performance.now() + 70;
   const st = { ev, len, k, start: t0 - fromMs, late: 0 };
-  out.send([0xB0 | chan, 7, 100]);
+  if (out) out.send([0xB0 | chan, 7, 100]);
+  else {
+    // Anchor the whole song to one audio clock, independent of timer jitter.
+    st.audioOffset = audio.ctx.currentTime - performance.now() / 1000;
+    for (let i = 0; i < k; i++) {
+      const [ms, m, pi, program, duration] = ev[i];
+      if (duration && ms + duration > fromMs && parts[pi].ch !== 9) {
+        audio.note(m[1], m[2], program, false, st.audioOffset + t0 / 1000, (ms + duration - fromMs) / 1000);
+      }
+    }
+  }
   const tick = () => {
     if (play !== st) return;
     const now = performance.now(), horizon = now + LOOK;
     while (st.start + st.ev[st.k][0] <= horizon) {
       const e = st.ev[st.k]; const t = st.start + e[0]; const hi = e[1][0] & 0xF0;
-      if (t < now - 30) {
+      if (!out) {
+        if (hi === 0x90 && t >= now - 30) {
+          audio.note(e[1][1], e[1][2], e[3], parts[e[2]].ch === 9, st.audioOffset + t / 1000, e[4] / 1000);
+        }
+      } else if (t < now - 30) {
         // running late: never drop a note-off (that is what leaves notes hanging); drop late note-ons
         if (!(hi === 0x90 && e[1][2] > 0)) out.send(e[1]); else st.late++;
       } else out.send(e[1], t);
@@ -609,13 +741,17 @@ function allNotesOff(at) {
   out.send([0xB0 | chan, 64, 0], ts); out.send([0xB0 | chan, 123, 0], ts);
 }
 // silence now, and again just after anything already handed to the browser has played
-function silence() { allNotesOff(); const at = performance.now() + LOOK + 100; allNotesOff(at); quietUntil = at; }
+function silence() {
+  if (!out) { audio?.stop(); return; }
+  allNotesOff(); const at = performance.now() + LOOK + 100; allNotesOff(at); quietUntil = at;
+}
 function stop() {
+  starting++;
   if (play) { roll.view = Math.max(0, curPos() - roll.win * 0.25); if (play.late) log('Dropped ' + play.late + ' late notes (browser was busy).'); play = null; stopTicker(); silence(); }
   if (roll.raf) { cancelAnimationFrame(roll.raf); roll.raf = 0; } if (smf) drawRoll(null);
   $('btnStop').disabled = true; $('btnPlay').textContent = '▶ Play'; $('pos').textContent = '';
 }
-function restartAtPosition() { const pos = play ? curPos() : 0; play = null; stopTicker(); silence(); start(pos); }
+function restartAtPosition() { const pos = curPos(); stop(); start(pos); }
 // ---------- piano roll ----------
 const PAL = ['#f2b33d','#4aa3ff','#ff6b5e','#3ecf8e','#c77dff','#ffd166','#2ec4b6','#ef476f','#7bdff2','#f78c6b','#b5e48c','#e0aaff'];
 const roll = { notes: [], lo: 48, hi: 84, win: 12000, view: 0, len: 0, raf: 0 };
@@ -693,11 +829,10 @@ $('roll').addEventListener('wheel', e => {
   roll.view = Math.max(0, Math.min(roll.view + d, Math.max(0, roll.len - roll.win * 0.5))); drawRoll(null);
 }, { passive: false });
 $('roll').addEventListener('click', e => {
-  if (!out) { log('Connect to the Sledge first.'); return; }
   const r = $('roll').getBoundingClientRect(); const GUT = 38; const x = e.clientX - r.left; if (x < GUT) return;
   const view = play ? curPos() - roll.win * 0.25 : roll.view;
   const ms = Math.max(0, Math.min(roll.len - 1300, view + (x - GUT) / (r.width - GUT) * roll.win));
-  if (play) { play = null; stopTicker(); silence(); }
+  stop();
   start(ms);
 });
 $('zoomIn').onclick = () => { roll.win = Math.max(3000, roll.win / 1.5); drawRoll(play ? curPos() : null); };
@@ -712,7 +847,17 @@ $('tabSingle').onclick = () => setMode('single');
 $('tabSplit').onclick = () => setMode('split');
 $('btnPlay').onclick = () => { stop(); roll.view = 0; start(0); };
 $('btnStop').onclick = stop;
-$('btnPanic').onclick = () => { stop(); silence(); for (let c = 0; c < 16; c++) { out.send([0xB0 | c, 64, 0]); out.send([0xB0 | c, 121, 0]); out.send([0xB0 | c, 123, 0]); out.send([0xB0 | c, 120, 0]); } setTimeout(() => out.send([0xB0 | chan, 7, 100]), 300); log('Panic sent'); };
+$('sustain').onchange = () => { buildRoll(); if (play) restartAtPosition(); };
+$('btnPanic').onclick = () => {
+  stop(); silence();
+  if (!out) { log('Built-in MIDI silenced.'); return; }
+  const output = out;
+  for (let c = 0; c < 16; c++) {
+    for (const cc of [64,121,123,120]) out.send([0xB0 | c, cc, 0]);
+  }
+  setTimeout(() => { if (out === output) out.send([0xB0 | chan, 7, 100]); }, 300);
+  log('Panic sent');
+};
 document.addEventListener('visibilitychange', () => { if (document.hidden && play) log('Keep this tab visible during playback: Chrome slows hidden tabs.'); });
 </script>
 <script src="./library.js?v=4"></script>

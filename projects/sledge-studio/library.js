@@ -5,7 +5,7 @@ const library = (() => {
   const local = 'http://127.0.0.1:38765';
   const hosted = document.querySelector('meta[name="sequence-api"]')?.content || '';
   const input = $('libQuery'), order = $('libOrder'), results = $('libResults');
-  const localStart = location.hash === '#local-search';
+  const localStart = location.origin === local;
   let base = hosted, active = null, page = 1, more = false;
   const idPattern = /^[1-9]\d{0,8}$/;
   const sequenceId = q => {
@@ -42,6 +42,7 @@ const library = (() => {
     $('libPage').textContent = 'Page ' + page;
     $('libPrev').disabled = !!active || page <= 1;
     $('libNext').disabled = !!active || !more;
+    $('localPlayer').href = local + '/#' + new URLSearchParams({q:query(), order:order.value});
     $('libConnect').disabled = !!active;
     results.querySelectorAll('button').forEach(button => button.disabled = !!active);
     results.setAttribute('aria-busy', String(!!active));
@@ -71,7 +72,7 @@ const library = (() => {
   async function request(url, status, done) {
     cancel();
     const controller = active = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 34000);
+    const timeout = setTimeout(() => controller.abort(), url.endsWith('/health') ? 12000 : 34000);
     message(status);
     refresh();
     try {
@@ -84,13 +85,16 @@ const library = (() => {
       done(payload, response);
     } catch (e) {
       if (controller !== active) return;
-      if (e.name === 'AbortError') message('The request timed out. Please try again.', true);
+      if (e.name === 'AbortError' && url.endsWith('/health')) {
+        $('libHelp').open = true;
+        message('Could not connect in this tab. Open Studio with search using the link below.', true);
+      }
+      else if (e.name === 'AbortError') message('The request timed out. Please try again.', true);
       else if (e instanceof TypeError && url.startsWith(local + '/')) {
         base = hosted;
-        try { localStorage.removeItem('sledge-local'); } catch {}
         results.replaceChildren();
         $('libHelp').open = true;
-        message('Local search is unavailable. Start the helper and allow local access, or search on Online Sequencer.', true);
+        message('Local search is unavailable. Restart the helper or search on Online Sequencer.', true);
       } else {
         message(e instanceof TypeError ? 'Search is unavailable. Open Online Sequencer directly or try again.' : e.message, true);
       }
@@ -159,9 +163,8 @@ const library = (() => {
     request(local + '/health', 'Connecting to local search…', data => {
       if (data.service !== 'sledge-search') throw new Error('The search helper is unavailable.');
       base = local;
-      try { localStorage.setItem('sledge-local', '1'); } catch {}
       $('libHelp').open = false;
-      if (!sequenceId(query()) || !localStart) queueMicrotask(() => search());
+      queueMicrotask(() => search());
     });
   }
   $('libForm').onsubmit = e => { e.preventDefault(); search(); };
@@ -171,9 +174,12 @@ const library = (() => {
   $('libConnect').onclick = connectLocal;
   input.oninput = reset;
   order.onchange = () => { reset(); if (base) search(); };
+  if (localStart) {
+    const params = new URLSearchParams(location.hash.slice(1));
+    input.value = (params.get('q') || '').slice(0,160);
+    if (params.get('order') === 'newest') order.value = 'newest';
+  }
   refresh();
-  let reconnect = localStart;
-  try { reconnect ||= !hosted && localStorage.getItem('sledge-local') === '1'; } catch {}
-  if (reconnect) connectLocal();
+  if (localStart || location.hash === '#local-search') connectLocal();
   return {cancel, collapse: () => expand(false)};
 })();

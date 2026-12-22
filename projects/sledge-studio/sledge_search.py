@@ -17,11 +17,11 @@ from wsgiref.simple_server import make_server
 
 STUDIO = "https://tommytools.dev/projects/sledge-studio/"
 SOURCE = "https://onlinesequencer.net"
-ORIGINS = {"https://tommytools.dev", "https://www.tommytools.dev",
-           "http://127.0.0.1:8507", "http://localhost:8507"}
+ORIGINS = {"https://tommytools.dev", "https://www.tommytools.dev"}
 ID = re.compile(r"[1-9][0-9]{0,8}")
 LIMIT = 5_000_000
 PORT = 38765
+LOOPBACK = "http://127.0.0.1:" + str(PORT)
 
 
 class Problem(Exception):
@@ -31,10 +31,14 @@ class Problem(Exception):
 
 
 def fetch(path, binary=False):
+    return download(SOURCE + path, binary)
+
+
+def download(url, binary=False):
     # Never follow remote redirects or accept user-supplied hosts or curl flags.
     command = ["curl.exe" if sys.platform == "win32" else "curl", "-q", "--silent",
                "--globoff", "--max-time", "14", "--connect-timeout", "6",
-               "--max-filesize", str(LIMIT), "--write-out", "\n%{http_code}", SOURCE + path]
+               "--max-filesize", str(LIMIT), "--write-out", "\n%{http_code}", url]
     try:
         result = subprocess.run(command, capture_output=True, timeout=16, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -187,7 +191,26 @@ if __name__ == "__main__":
             pass  # Keep search terms out of the console.
 
     def local(env, respond):
-        if env.get("HTTP_HOST") != "127.0.0.1:" + str(PORT) or env.get("HTTP_ORIGIN") not in ORIGINS:
+        if env.get("HTTP_HOST") != "127.0.0.1:" + str(PORT):
+            respond("403 Forbidden", [])
+            return [b""]
+        if env["PATH_INFO"] == "/" and env["REQUEST_METHOD"] == "GET":
+            # Use the published player, with a same-origin API for browsers that
+            # cannot connect to loopback from a public website. Serve no files.
+            try:
+                page = download(STUDIO)
+                if 'id="libForm"' not in page:
+                    raise Problem(503, "Studio is unavailable.")
+            except Problem:
+                respond("503 Service Unavailable", [("Content-Type", "text/plain")])
+                return [b"Could not load Sledge Studio from tommytools.dev. Check the connection and reload."]
+            page = page.replace("<head>", '<head><base href="' + STUDIO + '">', 1)
+            respond("200 OK", [("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-store"),
+                               ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer")])
+            return [page.encode("utf-8")]
+        if env.get("HTTP_ORIGIN") == LOOPBACK:
+            env.pop("HTTP_ORIGIN")
+        if env.get("HTTP_SEC_FETCH_SITE") != "same-origin" and env.get("HTTP_ORIGIN") not in ORIGINS:
             respond("403 Forbidden", [])
             return [b""]
         return application(env, respond)
@@ -203,12 +226,12 @@ if __name__ == "__main__":
                 if json.loads(response.read(256)).get("service") != "sledge-search":
                     raise RuntimeError("The search port is already in use.")
             if "--no-browser" not in sys.argv:
-                webbrowser.open(STUDIO + "#local-search")
+                webbrowser.open(LOOPBACK + "/#local-search")
             return
         with server:
             print("Online Sequencer search is ready. Keep this window open while using Sledge Studio.")
             if "--no-browser" not in sys.argv:
-                threading.Timer(0.3, webbrowser.open, args=[STUDIO + "#local-search"]).start()
+                threading.Timer(0.3, webbrowser.open, args=[LOOPBACK + "/#local-search"]).start()
                 server.serve_forever()
             else:
                 # A temporary background session stops after two idle hours.

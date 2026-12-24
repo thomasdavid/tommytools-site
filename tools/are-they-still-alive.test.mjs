@@ -1,8 +1,28 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {statistics, parseFilm, asMovie, combine, displayDate, filmQuery} from '../projects/are-they-still-alive/data.mjs'
+import {statistics, parseFilm, asMovie, combine, displayDate, ageAtDeath, filmQuery} from '../projects/are-they-still-alive/data.mjs'
 import {classics} from '../projects/are-they-still-alive/classics.mjs'
+import {catalogue,sampleMovies} from '../projects/are-they-still-alive/catalogue.mjs'
 
+test('age at death uses completed birthdays',()=>{
+  const at = deathDate => ageAtDeath({birthDate:'1954-12-18', deathDate})
+  assert.equal(at('2022-05-26'),'67')
+  assert.equal(at('2022-12-17'),'67')
+  assert.equal(at('2022-12-18'),'68')
+  assert.equal(at('2022-12-19'),'68')
+  assert.equal(at('1954-12-17'),null)
+  assert.equal(at('2022-02-29'),null)
+  assert.equal(ageAtDeath({birthDate:'1940-02-29',deathDate:'2020-02-29'}),'80')
+})
+test('partial dates show only the ages supported by the record',()=>{
+  assert.equal(ageAtDeath({birthDate:'1954',deathDate:'2022'}),'67 or 68')
+  assert.equal(ageAtDeath({birthDate:'1954-12',deathDate:'2022-05'}),'67')
+  assert.equal(ageAtDeath({birthDate:'1954-05',deathDate:'2022-05-26'}),'67 or 68')
+  assert.equal(ageAtDeath({birthDate:'1954-01-01',deathDate:'2022'}),'68')
+  assert.equal(ageAtDeath({deathDate:'2022'}),null)
+  assert.equal(ageAtDeath({birthDate:'1954'}),null)
+  assert.equal(ageAtDeath({birthDate:'1954',deathDate:'2022',conflict:true}),null)
+})
 test('denominator excludes both living and deceased actors without a DOB',()=>{
   const results = statistics([{born:1961},{born:1955,died:2005},{born:null},{born:null,died:2010}],2026)
   assert.equal(results.counted,2)
@@ -52,12 +72,25 @@ test('suggestions distinguish movie adaptations from music and franchises',()=>{
   assert.equal(combine([film],'Titanic 1953').length,0)
   assert.throws(()=>filmQuery('Q44 ?s ?p ?o'))
 })
-test('the twelve distinct film tiles use sourced poster thumbnails',()=>{
-  assert.equal(classics.length,12)
-  assert.equal(new Set(classics.map(f=>f.id)).size,12)
-  for (const {poster} of classics) {
+test('all 140 film options have distinct IDs and sourced posters',()=>{
+  assert.equal(catalogue.length,140)
+  assert.equal(new Set(catalogue.map(f=>f.id)).size,140)
+  for (const {poster} of catalogue) {
     assert.ok(poster.name)
     assert.match(poster.src,/^https:\/\/(thumb|upload)\.wikimedia\.org\/wikipedia\//)
+  }
+})
+test('each rotation includes both classic decades and replaces the previous selection',()=>{
+  let previous = []
+  for (let i=0;i<100;i++) {
+    const films = sampleMovies(previous)
+    const ids = films.map(f=>f.id)
+    assert.equal(films.length,12)
+    assert.equal(new Set(ids).size,12)
+    assert.ok(ids.every(id=>!previous.includes(id)))
+    assert.equal(films.filter(f=>f.year>=1940 && f.year<1950).length,2)
+    assert.equal(films.filter(f=>f.year>=1950 && f.year<1960).length,2)
+    previous=ids
   }
 })
 test('each featured film has a verified main cast inside the full cast',()=>{

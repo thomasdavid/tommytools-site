@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Are they still alive? · Tommy Tools</title>
-  <meta name="description" content="Find out what percentage of a movie’s cast has died. See actor portraits, birth years and dates of death.">
+  <meta name="description" content="Find out what percentage of a movie’s cast has died. See actor portraits, dates of death and how old each actor was when they died.">
   <link rel="icon" href="/611e7a94-79a0-4794-a9b9-d9aaa719858f.png">
   <link rel="preload" href="fonts/anton.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=3">
-  <script type="module" src="app.mjs?v=3"></script>
+  <link rel="stylesheet" href="style.css?v=4">
+  <script type="module" src="app.mjs?v=4"></script>
 </head>
 <body>
   <svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
@@ -22,7 +22,7 @@
       <p class="subtitle">What percentage of the cast has died?</p>
       <form role="search" autocomplete="off">
         <div class="field">
-          <input type="text" id="query" aria-label="Search for a movie" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="matches" autocomplete="off" maxlength="120" spellcheck="false" placeholder="Movie title">
+          <input type="text" id="query" aria-label="Search for a movie" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="matches" autocomplete="off" maxlength="120" spellcheck="false" placeholder="Search for a movie…">
           <button type="button" class="plain" id="clear" aria-label="Clear search" hidden><svg aria-hidden="true"><use href="#cross"/></svg></button>
           <button id="submit">Search</button>
         </div>
@@ -70,6 +70,7 @@
     <h3>How is the percentage calculated?</h3>
     <p>We divide the number of actors with a recorded death by the number with usable birth years. We exclude conflicting years, impossible dates and anyone born 110 or more years ago with no death recorded.</p>
     <p>We label the remaining actors without a recorded death “presumed alive”. Records can be incomplete or out of date.</p>
+    <p>When an incomplete date leaves it unclear whether an actor had reached their birthday that year, we show both possible ages at death.</p>
     <p>Choose an actor’s name to check their record. Film and cast data are available under <a href="https://www.wikidata.org/wiki/Wikidata:Copyright">Wikidata’s CC0 dedication</a>.</p>
     <section id="photos" hidden><h3>Photo credits</h3><ul></ul></section>
     <section id="posters"><h3>Film posters</h3><p>Poster thumbnails from Wikipedia. Select a film for the original file and credit information.</p><ul></ul></section>

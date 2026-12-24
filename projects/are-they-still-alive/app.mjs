@@ -1,5 +1,5 @@
-import {classics} from './classics.mjs?v=3'
-import {getFilm, addMainCast, suggestions, searchTerms, combine, fold, isId, displayDate, statistics, portraits} from './data.mjs?v=2'
+import {catalogue, sampleMovies} from './catalogue.mjs'
+import {getFilm, addMainCast, suggestions, searchTerms, combine, fold, isId, displayDate, ageAtDeath, statistics, portraits} from './data.mjs?v=4'
 
 const $ = selector => document.querySelector(selector)
 const make = (tag, text, cls) => {
@@ -17,7 +17,7 @@ function link(text, href) {
 }
 const record = id => 'https://www.wikidata.org/wiki/' + id
 const article = name => 'https://en.wikipedia.org/wiki/' + encodeURIComponent(name.replaceAll(' ','_'))
-const featured = new Map(classics.map(movie => [movie.id, movie]))
+const featured = new Map(catalogue.map(movie => [movie.id, movie]))
 const originalTitle = document.title
 const notice = $('#notice')
 const input = $('#query')
@@ -26,7 +26,7 @@ const list = $('#matches')
 const summary = $('#details')
 let film, stats
 let load, portraitRequest
-const cache = new Map()
+const cache = new Map(catalogue.filter(movie=>movie.cast).map(movie=>[movie.id,movie]))
 const photoCache = new Map()
 const searchCache = new Map()
 
@@ -43,14 +43,29 @@ function cover(id) {
   frame.append(img)
   return frame
 }
-for (const movie of classics) {
-  const tile = make('a')
-  tile.href = '#' + movie.id
-  tile.append(cover(movie.id),make('strong',movie.title),make('span',movie.year))
-  $('#films').append(tile)
-  const item = make('li')
-  item.append(link(movie.title,article('File:' + movie.poster.name)))
-  $('#posters ul').append(item)
+function posterCredits(movies) {
+  $('#posters').hidden = !movies.length
+  const list = $('#posters ul')
+  list.replaceChildren()
+  for (const movie of movies) {
+    const item = make('li')
+    item.append(link(movie.title,article('File:' + movie.poster.name)))
+    list.append(item)
+  }
+}
+function showSamples() {
+  let previous = []
+  try { previous = JSON.parse(sessionStorage.getItem('last-film-tiles')) } catch {}
+  const films = sampleMovies(Array.isArray(previous) ? previous : [])
+  try { sessionStorage.setItem('last-film-tiles',JSON.stringify(films.map(m=>m.id))) } catch {}
+  $('#films').replaceChildren()
+  for (const movie of films) {
+    const tile = make('a')
+    tile.href = '#' + movie.id
+    tile.append(cover(movie.id),make('strong',movie.title),make('span',movie.year))
+    $('#films').append(tile)
+  }
+  posterCredits(films)
 }
 $('#about').onclick = () => $('dialog').showModal()
 $('dialog button').onclick = () => $('dialog').close()
@@ -126,7 +141,7 @@ function runSearch(submitted = false) {
     return
   }
   const norm = fold(searchTerms(query).term)
-  const local = combine(classics.filter(m=>(' '+fold(m.title)).includes(' '+norm)),query)
+  const local = combine(catalogue.filter(m=>(' '+fold(m.title)).includes(' '+norm)),query)
   showMatches(local,local.length ? '' : 'Looking for movies…')
   const controller = searchRequest = new AbortController()
   waiting = true
@@ -199,7 +214,7 @@ function render(movie) {
   const percent = stats.percentDead
   $('#percent').textContent = percent == null ? '—' :
     (percent > 0 && percent < 1 ? '<1' : percent > 99 && percent < 100 ? '>99' : Math.round(percent)) + '%'
-  $('#estimate').textContent = percent == null ? 'No usable birth dates' : 'are dead'
+  $('#estimate').textContent = percent == null ? 'Not enough data' : 'are dead'
   $('.score').classList.toggle('empty',percent == null)
   $('#breakdown').textContent = !people.length ? 'No cast records found for this movie.' :
     (stats.counted ? stats.dead + ' of ' + stats.counted + (stats.dead === 1 ? ' has died. ' : ' have died. ') + stats.alive + ' presumed alive.' : '') +
@@ -215,10 +230,14 @@ function render(movie) {
   showPeople()
 }
 function detailsFor(p) {
-  const born = p.birthDate ? 'Born ' + displayDate(p.birthDate) : 'Excluded · birth year unknown'
-  if (p.conflict) return [p.deathDate ? 'Died ' + displayDate(p.deathDate) : 'Conflicting dates','Excluded · birth years disagree']
-  if (p.died) return [p.deathDate ? 'Died ' + displayDate(p.deathDate) : 'Died · date unknown',born]
-  return p.birthDate ? [p.label, born] : ['No birth year','Excluded from estimate']
+  if (p.died) {
+    const date = p.deathDate ? 'Died ' + displayDate(p.deathDate) : 'Died · date unknown'
+    if (p.group === 'excluded') return [date,'Age unknown · excluded']
+    const age = ageAtDeath(p)
+    return [date, age == null ? 'Age unknown' : 'Aged ' + age]
+  }
+  if (p.group === 'excluded') return ['Status unknown','Excluded from estimate']
+  return [p.label]
 }
 function showPeople() {
   portraitRequest?.abort()
@@ -232,8 +251,9 @@ function showPeople() {
     avatar.setAttribute('aria-hidden','true')
     if (p.image) slots.push({avatar,p})
     const meta = make('div')
-    const [status,birth] = detailsFor(p)
-    meta.append(link(p.name,record(p.id)),make('strong',status),make('small',birth))
+    const [status,detail] = detailsFor(p)
+    meta.append(link(p.name,record(p.id)),make('strong',status))
+    if (detail) meta.append(make('small',detail))
     card.append(avatar,meta)
     people.append(card)
   }
@@ -287,13 +307,16 @@ async function navigate(force = false) {
   $('#share').hidden = true
   summary.hidden = true
   scrollTo(0,0)
-  if (!valid) return
-  const saved = cache.get(id) || featured.get(id)
+  if (!valid) return showSamples()
+  posterCredits(featured.has(id) ? [featured.get(id)] : [])
+  const saved = cache.get(id)
   if (saved && !force) {
     render(saved)
     if (Date.now() - saved.checked < 12*3600000) { message(''); return }
   }
-  message(saved && !force ? 'Checking for updated credits…' : 'Looking up the cast…')
+  const selected = featured.get(id)
+  message(saved && !force ? 'Checking for updated credits…' :
+    selected ? 'Looking up the cast of ' + selected.title + '…' : 'Looking up the cast…')
   try {
     let next = await getFilm(id,controller.signal)
     try { next = await addMainCast(next,controller.signal) }

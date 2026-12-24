@@ -119,6 +119,30 @@ export function displayDate(date) {
   return day + ordinal + ' ' + name + ' ' + year
 }
 
+// Preserve the precision of the source. A missing day or month can leave two
+// possible ages, depending on whether the birthday had passed.
+function dateBounds(value) {
+  if (!/^\d{4}(-\d{2}(-\d{2})?)?$/.test(value)) return null
+  const [year, month, day] = value.split('-').map(Number)
+  if (month == null) return {year, first:101, last:1231}
+  if (month < 1 || month > 12) return null
+  const end = new Date(Date.UTC(year,month,0)).getUTCDate()
+  if (day != null && (day < 1 || day > end)) return null
+  return {year, first:month*100 + (day ?? 1), last:month*100 + (day ?? end)}
+}
+
+export function ageAtDeath(person) {
+  if (person.conflict || person.uncertainDeath) return null
+  const birth = dateBounds(person.birthDate)
+  const death = dateBounds(person.deathDate)
+  if (!birth || !death) return null
+  const years = death.year - birth.year
+  const youngest = Math.max(0, years - (death.first < birth.last ? 1 : 0))
+  const oldest = years - (death.last < birth.first ? 1 : 0)
+  if (oldest < 0) return null
+  return youngest === oldest ? String(oldest) : youngest + ' or ' + oldest
+}
+
 // Keep only the precision on which multiple sources agree.
 function sharedDate(first, next) {
   if (!first || first === next) return next

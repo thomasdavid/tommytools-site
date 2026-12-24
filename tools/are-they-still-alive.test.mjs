@@ -1,9 +1,22 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {statistics, parseFilm, asMovie, combine, displayDate, ageAtDeath, filmQuery} from '../projects/are-they-still-alive/data.mjs'
+import {statistics, parseFilm, asMovie, combine, displayDate, ageAtDeath, hasRecordedDeath, filmQuery} from '../projects/are-they-still-alive/data.mjs'
 import {classics} from '../projects/are-they-still-alive/classics.mjs'
 import {catalogue,samplePool,sampleMovies} from '../projects/are-they-still-alive/catalogue.mjs'
 
+test('portrait stamps need a dated death record, independently of birth year eligibility',()=>{
+  const marked = person => hasRecordedDeath(person,'2025-01-15')
+  assert.ok(marked({died:2010,deathDate:'2010'}))
+  assert.ok(marked({died:2010,deathDate:'2010-03-25',conflict:true}))
+  assert.ok(marked({died:2025,deathDate:'2025-01-15'}))
+  assert.ok(!marked({born:1885}))
+  assert.ok(!marked({born:1961,died:null}))
+  assert.ok(!marked({died:'unknown'}))
+  assert.ok(!marked({died:2010,deathDate:'2010-04',uncertainDeath:true}))
+  assert.ok(!marked({died:2025,deathDate:'2025-01-16'}))
+  assert.ok(!marked({died:1999,deathDate:'1999-02-29'}))
+  assert.ok(!marked({died:1932,deathDate:'1932-02',birthDate:'1932-04-04'}))
+})
 test('age at death uses completed birthdays',()=>{
   const at = deathDate => ageAtDeath({birthDate:'1954-12-18', deathDate})
   assert.equal(at('2022-05-26'),'67')

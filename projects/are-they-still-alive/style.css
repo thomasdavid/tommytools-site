@@ -80,6 +80,12 @@ ul{list-style:none;padding:0}
 .portrait{position:relative;display:grid;place-items:center;width:100%;aspect-ratio:1/1.08;background:#e8e9ea;color:#6b6d70;font:400 45px var(--display);overflow:hidden}
 .portrait img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 24%;opacity:0}
 .portrait.loaded img{opacity:1}
+.portrait.deceased.loaded::after{
+ content:"";position:absolute;pointer-events:none;
+ width:80%;aspect-ratio:336/110;left:50%;top:72%;
+ transform:translate(-50%,-50%) rotate(-19deg);
+ background:url('dead-stamp.svg') center/contain no-repeat;opacity:.94
+}
 #photos,#posters{font-size:14px;color:var(--muted);overflow-wrap:anywhere}
 #photos li,#posters li{margin-top:6px}
 #posters ul{columns:2;column-gap:18px;margin-top:8px}

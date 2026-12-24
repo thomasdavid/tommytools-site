@@ -1,5 +1,5 @@
 import {catalogue, sampleMovies} from './catalogue.mjs?v=6'
-import {getFilm, addMainCast, suggestions, searchTerms, combine, fold, isId, displayDate, ageAtDeath, statistics, portraits, ServicePaused} from './data.mjs?v=6'
+import {getFilm, addMainCast, suggestions, searchTerms, combine, fold, isId, displayDate, ageAtDeath, hasRecordedDeath, statistics, portraits, ServicePaused} from './data.mjs?v=7'
 
 const $ = selector => document.querySelector(selector)
 const make = (tag, text, cls) => {
@@ -249,7 +249,10 @@ function showPeople() {
     const card = make('li',null,p.group)
     const avatar = make('span',p.name.split(' ').slice(0,2).map(s=>s[0]).join(''),'portrait')
     avatar.setAttribute('aria-hidden','true')
-    if (p.image) slots.push({avatar,p})
+    if (p.image) {
+      if (hasRecordedDeath(p)) avatar.classList.add('deceased')
+      slots.push({avatar,p})
+    }
     const meta = make('div')
     const [status,detail] = detailsFor(p)
     const line = make('strong',status)

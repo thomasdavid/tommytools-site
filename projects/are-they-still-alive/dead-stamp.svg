@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 336 110" width="336" height="110">
+  <title>DEAD</title>
+  <defs>
+    <path id="d" d="M0 0H27V64H0V56L7 54V10L0 8ZM31 0C51 0 60 11 60 32S51 64 31 64V55C38 54 40 49 40 32S38 10 31 9Z"/>
+    <filter id="wear" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".26 .36" numOctaves="3" seed="12"/>
+      <feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 10 -7.15"/>
+      <feComposite in2="SourceGraphic" operator="in"/>
+    </filter>
+  </defs>
+  <rect width="336" height="110" rx="14" fill="#e21e2c"/>
+  <rect x="7" y="7" width="322" height="96" rx="9" stroke="#fffaf0" stroke-width="5" fill="none"/>
+  <g fill="#fffaf0" transform="translate(35 23)">
+    <use href="#d"/>
+    <path transform="translate(69)" d="M0 0H27V64H0V56L7 54V10L0 8ZM31 0H54V20H46L41 9H31ZM31 27H37L40 21H46V43H40L37 36H31ZM31 55H42L47 43H55V64H31Z"/>
+    <path transform="translate(131)" d="M0 64V56L6 54L21 6L26 24L21 41H31L34 50H18L17 55L23 56V64ZM24 0H45L62 54L68 56V64H35V56L41 54Z"/>
+    <use href="#d" x="206"/>
+  </g>
+  <rect width="336" height="110" rx="14" filter="url(#wear)"/>
+</svg>

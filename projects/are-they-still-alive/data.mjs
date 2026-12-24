@@ -157,6 +157,16 @@ function dateBounds(value) {
   return {year, first:month*100 + (day ?? 1), last:month*100 + (day ?? end)}
 }
 
+// A missing birth year can exclude someone from the percentage even when
+// their death is documented. Never infer a death from age alone.
+export function hasRecordedDeath(person, today = new Date().toISOString().slice(0,10)) {
+  const death = dateBounds(person.deathDate)
+  if (!person.died || !death || person.uncertainDeath || person.deathDate > today) return false
+  const birth = dateBounds(person.birthDate)
+  if (!birth) return !person.born || person.born <= death.year
+  return birth.year < death.year || (birth.year === death.year && birth.first <= death.last)
+}
+
 export function ageAtDeath(person) {
   if (person.conflict || person.uncertainDeath) return null
   const birth = dateBounds(person.birthDate)

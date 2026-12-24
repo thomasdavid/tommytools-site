@@ -1,4 +1,4 @@
-import {classics} from './classics.mjs?v=2'
+import {classics} from './classics.mjs?v=3'
 import {getFilm, addMainCast, suggestions, searchTerms, combine, fold, isId, displayDate, statistics, portraits} from './data.mjs?v=2'
 
 const $ = selector => document.querySelector(selector)
@@ -24,17 +24,22 @@ const input = $('#query')
 const menu = $('.dropdown')
 const list = $('#matches')
 const summary = $('#details')
-let film, stats, visible
+let film, stats
 let load, portraitRequest
 const cache = new Map()
 const photoCache = new Map()
 const searchCache = new Map()
 
 function cover(id) {
+  const {poster} = featured.get(id)
   const frame = make('span',null,'poster')
   const img = make('img')
   img.alt = ''
-  img.src = 'art/' + id + '.svg'
+  img.decoding = 'async'
+  img.onerror = () => {
+    frame.replaceChildren(make('span','Poster unavailable'))
+  }
+  img.src = poster.src
   frame.append(img)
   return frame
 }
@@ -43,10 +48,9 @@ for (const movie of classics) {
   tile.href = '#' + movie.id
   tile.append(cover(movie.id),make('strong',movie.title),make('span',movie.year))
   $('#films').append(tile)
-}
-$('#random').onclick = () => {
-  const options = classics.filter(m => m.id !== film?.id)
-  location.hash = options[Math.floor(Math.random()*options.length)].id
+  const item = make('li')
+  item.append(link(movie.title,article('File:' + movie.poster.name)))
+  $('#posters ul').append(item)
 }
 $('#about').onclick = () => $('dialog').showModal()
 $('dialog button').onclick = () => $('dialog').close()
@@ -136,7 +140,7 @@ function runSearch(submitted = false) {
       showMatches(found,found.length ? '' : 'No movies found. Try a shorter title.')
       if (autoPick && found.length) choose(found[0])
     } catch {
-      if (!controller.signal.aborted) showMatches(local,'Live search is unavailable. Try a featured movie or search again.')
+      if (!controller.signal.aborted) showMatches(local,'Live search is unavailable. Try again in a moment.')
     } finally {
       if (!controller.signal.aborted) waiting = autoPick = false
     }
@@ -181,6 +185,8 @@ function render(movie) {
   film = movie
   document.title = movie.title + (movie.year ? ' (' + movie.year + ')' : '') + ' · Are they still alive?'
   summary.hidden = false
+  $('.sources').hidden = false
+  $('#share').hidden = false
   $('#title').replaceChildren(movie.title, make('span',movie.year || 'Year unknown'))
   $('#cover').hidden = !featured.has(movie.id)
   $('#cover').replaceChildren(...(featured.has(movie.id) ? [cover(movie.id)] : []))
@@ -206,10 +212,8 @@ function render(movie) {
     $('#source').after(wiki)
   }
   $('#announce').textContent = film.title + '. ' + $('.score').textContent + '. ' + $('#breakdown').textContent
-  visible = 12
   showPeople()
 }
-$('#more').onclick = () => { visible += 24; showPeople() }
 function detailsFor(p) {
   const born = p.birthDate ? 'Born ' + displayDate(p.birthDate) : 'Excluded · birth year unknown'
   if (p.conflict) return [p.deathDate ? 'Died ' + displayDate(p.deathDate) : 'Conflicting dates','Excluded · birth years disagree']
@@ -221,9 +225,8 @@ function showPeople() {
   portraitRequest = new AbortController()
   const people = $('#people')
   people.replaceChildren()
-  const shown = stats.rows.slice(0,visible)
   const slots = []
-  for (const p of shown) {
+  for (const p of stats.rows) {
     const card = make('li',null,p.group)
     const avatar = make('span',p.name.split(' ').slice(0,2).map(s=>s[0]).join(''),'portrait')
     avatar.setAttribute('aria-hidden','true')
@@ -234,7 +237,6 @@ function showPeople() {
     card.append(avatar,meta)
     people.append(card)
   }
-  $('#more').hidden = stats.rows.length <= shown.length
   $('#photos').hidden = true
   $('#photos ul').replaceChildren()
   fillPhotos(slots, portraitRequest.signal)
@@ -279,7 +281,10 @@ async function navigate(force = false) {
   document.title = originalTitle
   document.body.classList.toggle('viewing',valid)
   $('#result').hidden = !valid
-  $('.shelf').hidden = valid
+  $('#films').hidden = valid
+  $('.sources').hidden = true
+  $('#photos').hidden = true
+  $('#share').hidden = true
   summary.hidden = true
   scrollTo(0,0)
   if (!valid) return
@@ -308,7 +313,7 @@ async function navigate(force = false) {
     message(saved ? 'Live update unavailable. Showing saved credits.' : 'The cast could not be loaded. Please try again.',true)
   }
 }
-$('#refresh').onclick = () => navigate(true)
+$('#refresh').onclick = () => { $('dialog').close(); navigate(true) }
 $('#share').onclick = async () => {
   const label = $('#share span')
   try {

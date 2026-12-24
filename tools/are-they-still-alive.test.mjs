@@ -52,6 +52,14 @@ test('suggestions distinguish movie adaptations from music and franchises',()=>{
   assert.equal(combine([film],'Titanic 1953').length,0)
   assert.throws(()=>filmQuery('Q44 ?s ?p ?o'))
 })
+test('the twelve distinct film tiles use sourced poster thumbnails',()=>{
+  assert.equal(classics.length,12)
+  assert.equal(new Set(classics.map(f=>f.id)).size,12)
+  for (const {poster} of classics) {
+    assert.ok(poster.name)
+    assert.match(poster.src,/^https:\/\/(thumb|upload)\.wikimedia\.org\/wikipedia\//)
+  }
+})
 test('each featured film has a verified main cast inside the full cast',()=>{
   for (const film of classics) {
     assert.ok(film.main.length && !film.unmatched)

@@ -7,19 +7,13 @@
   <meta name="description" content="Find out what percentage of a movie’s cast has died. See actor portraits, birth years and dates of death.">
   <link rel="icon" href="/611e7a94-79a0-4794-a9b9-d9aaa719858f.png">
   <link rel="preload" href="fonts/anton.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=2">
-  <script type="module" src="app.mjs?v=2"></script>
+  <link rel="stylesheet" href="style.css?v=3">
+  <script type="module" src="app.mjs?v=3"></script>
 </head>
 <body>
   <svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
     <symbol id="cross" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
   </svg>
-  <header>
-    <nav class="wrap">
-      <a class="brand" href="/" aria-label="Tommy Tools home"><span>TT</span> Tommy Tools</a>
-      <button class="plain" id="about">How it works</button>
-    </nav>
-  </header>
   <main class="wrap">
     <section class="intro">
       <a class="home" href="./" aria-label="Are they still alive? Home">
@@ -41,10 +35,6 @@
     </section>
     <noscript>Enable JavaScript to search for movies and check the cast.</noscript>
     <section id="result" aria-label="Movie details" hidden>
-      <div class="toolbar">
-        <a class="plain" href="./" id="back">← Back to films</a>
-        <button class="plain" id="share"><span role="status">Copy link</span></button>
-      </div>
       <div id="notice" role="status" hidden></div>
       <article id="details" hidden>
         <div class="summary">
@@ -58,24 +48,22 @@
         <section id="credits" aria-labelledby="cast-title">
           <h3 id="cast-title">The cast</h3>
           <ul id="people"></ul>
-          <button class="plain" id="more" hidden>Show more actors</button>
-          <details id="photos" hidden><summary>Photo credits</summary><ul></ul></details>
         </section>
-        <div class="sources">
-          <a id="source" target="_blank" rel="noopener">Wikidata</a>
-          <span id="updated"></span>
-          <button class="plain" id="refresh">Refresh</button>
-        </div>
       </article>
     </section>
-    <section class="shelf" aria-labelledby="picks">
-      <div class="row"><h2 id="picks">Six classics</h2><button class="plain" id="random">Pick one for me</button></div>
-      <div id="films"></div>
-    </section>
+    <section id="films" aria-label="Movies"></section>
   </main>
-  <footer class="wrap"><span>© Tommy Tools</span><span>Film data from <a href="https://www.wikidata.org/">Wikidata</a> · Estimates only</span></footer>
+  <footer class="wrap">
+    <button class="plain" id="about">How it works &amp; credits</button>
+    <button class="plain" id="share" hidden><span role="status">Copy link</span></button>
+  </footer>
   <dialog aria-labelledby="how">
     <div class="row"><h2 id="how">How it works</h2><button class="plain" aria-label="Close"><svg aria-hidden="true"><use href="#cross"/></svg></button></div>
+    <div class="sources" hidden>
+      <a id="source" target="_blank" rel="noopener">Wikidata</a>
+      <span id="updated"></span>
+      <button class="plain" id="refresh">Refresh</button>
+    </div>
     <p>Search by title or add a release year to narrow it down. We use English Wikipedia and Wikidata for suggestions.</p>
     <h3>Who counts?</h3>
     <p>We count each person in Wikidata’s cast and voice credits once, including some dubbed versions. We show the stars listed on English Wikipedia first. The percentage includes the whole cast with usable birth years.</p>
@@ -83,6 +71,8 @@
     <p>We divide the number of actors with a recorded death by the number with usable birth years. We exclude conflicting years, impossible dates and anyone born 110 or more years ago with no death recorded.</p>
     <p>We label the remaining actors without a recorded death “presumed alive”. Records can be incomplete or out of date.</p>
     <p>Choose an actor’s name to check their record. Film and cast data are available under <a href="https://www.wikidata.org/wiki/Wikidata:Copyright">Wikidata’s CC0 dedication</a>.</p>
+    <section id="photos" hidden><h3>Photo credits</h3><ul></ul></section>
+    <section id="posters"><h3>Film posters</h3><p>Poster thumbnails from Wikipedia. Select a film for the original file and credit information.</p><ul></ul></section>
   </dialog>
 </body>
 </html>

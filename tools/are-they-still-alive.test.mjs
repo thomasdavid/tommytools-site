@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {statistics, parseFilm, asMovie, combine, displayDate, ageAtDeath, filmQuery} from '../projects/are-they-still-alive/data.mjs'
 import {classics} from '../projects/are-they-still-alive/classics.mjs'
-import {catalogue,sampleMovies} from '../projects/are-they-still-alive/catalogue.mjs'
+import {catalogue,samplePool,sampleMovies} from '../projects/are-they-still-alive/catalogue.mjs'
 
 test('age at death uses completed birthdays',()=>{
   const at = deathDate => ageAtDeath({birthDate:'1954-12-18', deathDate})
@@ -72,15 +72,17 @@ test('suggestions distinguish movie adaptations from music and franchises',()=>{
   assert.equal(combine([film],'Titanic 1953').length,0)
   assert.throws(()=>filmQuery('Q44 ?s ?p ?o'))
 })
-test('all 140 film options have distinct IDs and sourced posters',()=>{
-  assert.equal(catalogue.length,140)
-  assert.equal(new Set(catalogue.map(f=>f.id)).size,140)
+test('140 rotating films and extra search results have distinct IDs and sourced posters',()=>{
+  assert.equal(samplePool.length,140)
+  assert.equal(new Set(catalogue.map(f=>f.id)).size,catalogue.length)
+  assert.ok(samplePool.some(f=>f.year>=1940 && f.year<1950))
+  assert.ok(samplePool.some(f=>f.year>=1950 && f.year<1960))
   for (const {poster} of catalogue) {
     assert.ok(poster.name)
     assert.match(poster.src,/^https:\/\/(thumb|upload)\.wikimedia\.org\/wikipedia\//)
   }
 })
-test('each rotation includes both classic decades and replaces the previous selection',()=>{
+test('one or two early classics, every decade from the 1960s to 2010s and no immediate repeats',()=>{
   let previous = []
   for (let i=0;i<100;i++) {
     const films = sampleMovies(previous)
@@ -88,10 +90,37 @@ test('each rotation includes both classic decades and replaces the previous sele
     assert.equal(films.length,12)
     assert.equal(new Set(ids).size,12)
     assert.ok(ids.every(id=>!previous.includes(id)))
-    assert.equal(films.filter(f=>f.year>=1940 && f.year<1950).length,2)
-    assert.equal(films.filter(f=>f.year>=1950 && f.year<1960).length,2)
+    const early = films.filter(f=>f.year<1960).length
+    assert.ok(early === 1 || early === 2)
+    for (let decade=1960;decade<=2010;decade+=10) {
+      const count = films.filter(f=>f.year>=decade && f.year<decade+10).length
+      assert.ok(count === 1 || count === 2)
+    }
     previous=ids
   }
+})
+test('rate limits pause matching requests and leave the other service available',async t=>{
+  const {suggestions,portraits,getFilm,ServicePaused} = await import('../projects/are-they-still-alive/data.mjs?throttle-test')
+  const signal = new AbortController().signal
+  let now = Date.UTC(2026,1,1)
+  t.mock.method(Date,'now',()=>now)
+  const fetch = t.mock.method(globalThis,'fetch',async url=>{
+    if (url.startsWith('https://query.wikidata.org')) return new Response('',{status:429})
+    return new Response('',{status:429,headers:{'Retry-After':'12'}})
+  })
+  await assert.rejects(suggestions('example',signal),ServicePaused)
+  now += 11999
+  await assert.rejects(portraits(['portrait.jpg'],signal),ServicePaused)
+  assert.equal(fetch.mock.callCount(),1)
+  await assert.rejects(getFilm('Q123',signal),ServicePaused)
+  assert.equal(fetch.mock.callCount(),2)
+  now += 1
+  await assert.rejects(suggestions('example',signal),ServicePaused)
+  await assert.rejects(getFilm('Q123',signal),ServicePaused)
+  assert.equal(fetch.mock.callCount(),3)
+  now += 60000
+  await assert.rejects(getFilm('Q123',signal),ServicePaused)
+  assert.equal(fetch.mock.callCount(),4)
 })
 test('each featured film has a verified main cast inside the full cast',()=>{
   for (const film of classics) {

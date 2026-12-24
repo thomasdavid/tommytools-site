@@ -4,13 +4,37 @@ export const isId = id => /^Q[1-9]\d{0,10}$/.test(id)
 const idOf = item => item?.value?.split('/').pop()
 export const fold = s => s.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 
+// Wikimedia's Action APIs share a budget. The Wikidata query service has its own.
+const paused = new Map()
+export class ServicePaused extends Error {
+  constructor(until) {
+    super('Live requests paused until ' + new Date(until).toLocaleTimeString() + '.')
+  }
+}
+
+function pause(key, retryAfter, status) {
+  // Cross-origin responses may not expose Retry-After to browser scripts.
+  const now = Date.now()
+  const retry = /^\d+$/.test(retryAfter) ? now + Number(retryAfter)*1000 : Date.parse(retryAfter)
+  const until = retry > now ? retry : now + (status === 429 ? 60000 : 10000)
+  paused.set(key,until)
+  try { sessionStorage.setItem(key,String(until)) } catch {}
+  throw new ServicePaused(until)
+}
+
 async function request(base, params, signal, ms) {
+  const key = base.endsWith('/sparql') ? 'film-wdqs-retry' : 'film-wiki-retry'
+  let until = paused.get(key) || 0
+  try { until = Math.max(until,Number(sessionStorage.getItem(key)) || 0) } catch {}
+  if (until > Date.now()) throw new ServicePaused(until)
   const res = await fetch(base + '?' + new URLSearchParams(params), {
     signal: AbortSignal.any([signal, AbortSignal.timeout(ms)]),
     headers: {'Api-User-Agent': apiName}, credentials: 'omit'
   })
+  if (res.status === 429 || res.status === 503) pause(key,res.headers.get('Retry-After'),res.status)
   if (!res.ok) throw new Error('Film service returned ' + res.status)
   const data = await res.json()
+  if (data.error?.code === 'ratelimited') pause(key,res.headers.get('Retry-After'),429)
   if (data.error) throw new Error('Film service unavailable')
   return data
 }
@@ -67,6 +91,7 @@ export async function suggestions(query, signal) {
   } catch (error) {
     if (signal.aborted) throw error
     if (results?.length) return results
+    if (error instanceof ServicePaused) throw error
   }
   // Also match aliases, articles omitted from a title and films without English Wikipedia pages.
   const data = await request('https://www.wikidata.org/w/api.php',

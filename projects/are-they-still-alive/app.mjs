@@ -1,5 +1,5 @@
-import {catalogue, sampleMovies} from './catalogue.mjs'
-import {getFilm, addMainCast, suggestions, searchTerms, combine, fold, isId, displayDate, ageAtDeath, statistics, portraits} from './data.mjs?v=4'
+import {catalogue, sampleMovies} from './catalogue.mjs?v=5'
+import {getFilm, addMainCast, suggestions, searchTerms, combine, fold, isId, displayDate, ageAtDeath, statistics, portraits, ServicePaused} from './data.mjs?v=5'
 
 const $ = selector => document.querySelector(selector)
 const make = (tag, text, cls) => {
@@ -154,8 +154,8 @@ function runSearch(submitted = false) {
       searchCache.set(key, found)
       showMatches(found,found.length ? '' : 'No movies found. Try a shorter title.')
       if (autoPick && found.length) choose(found[0])
-    } catch {
-      if (!controller.signal.aborted) showMatches(local,'Live search is unavailable. Try again in a moment.')
+    } catch (error) {
+      if (!controller.signal.aborted) showMatches(local,error instanceof ServicePaused ? error.message : 'Live search is unavailable. Try again in a moment.')
     } finally {
       if (!controller.signal.aborted) waiting = autoPick = false
     }
@@ -269,7 +269,8 @@ async function fillPhotos(slots, signal) {
       try {
         const photos = await portraits(needed,signal)
         if (signal.aborted) return
-        for (const file of needed) if (photos.has('File:'+file)) photoCache.set(file,photos.get('File:'+file))
+        // A successful batch can also tell us that a usable portrait is unavailable.
+        for (const file of needed) photoCache.set(file,photos.get('File:'+file) ?? null)
       } catch { if (signal.aborted) return }
     }
     for (const {p,avatar} of batch) {
@@ -330,10 +331,11 @@ async function navigate(force = false) {
     cache.set(id,next)
     render(next)
     message('')
-  } catch {
+  } catch (error) {
     if (controller.signal.aborted) return
-    if (saved) render(saved)
-    message(saved ? 'Live update unavailable. Showing saved credits.' : 'The cast could not be loaded. Please try again.',true)
+    if (saved && force) render(saved)
+    if (error instanceof ServicePaused) message(error.message + (saved ? ' Showing saved credits.' : ''),true)
+    else message(saved ? 'Live update unavailable. Showing saved credits.' : 'The cast could not be loaded. Please try again.',true)
   }
 }
 $('#refresh').onclick = () => { $('dialog').close(); navigate(true) }

@@ -1,5 +1,5 @@
-import {catalogue, sampleMovies} from './catalogue.mjs?v=5'
-import {getFilm, addMainCast, suggestions, searchTerms, combine, fold, isId, displayDate, ageAtDeath, statistics, portraits, ServicePaused} from './data.mjs?v=5'
+import {catalogue, sampleMovies} from './catalogue.mjs?v=6'
+import {getFilm, addMainCast, suggestions, searchTerms, combine, fold, isId, displayDate, ageAtDeath, statistics, portraits, ServicePaused} from './data.mjs?v=6'
 
 const $ = selector => document.querySelector(selector)
 const make = (tag, text, cls) => {
@@ -231,7 +231,7 @@ function render(movie) {
 }
 function detailsFor(p) {
   if (p.died) {
-    const date = p.deathDate ? 'Died ' + displayDate(p.deathDate) : 'Died · date unknown'
+    const date = p.deathDate ? 'Died ' + displayDate(p.deathDate,true) : 'Died · date unknown'
     if (p.group === 'excluded') return [date,'Age unknown · excluded']
     const age = ageAtDeath(p)
     return [date, age == null ? 'Age unknown' : 'Aged ' + age]
@@ -252,7 +252,9 @@ function showPeople() {
     if (p.image) slots.push({avatar,p})
     const meta = make('div')
     const [status,detail] = detailsFor(p)
-    meta.append(link(p.name,record(p.id)),make('strong',status))
+    const line = make('strong',status)
+    if (p.deathDate) line.title = 'Died ' + displayDate(p.deathDate)
+    meta.append(link(p.name,record(p.id)),line)
     if (detail) meta.append(make('small',detail))
     card.append(avatar,meta)
     people.append(card)

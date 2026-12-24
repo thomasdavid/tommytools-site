@@ -53,6 +53,11 @@ test('different credits for the same person are merged by ID and dates respect s
   assert.equal(displayDate('1940-11-11'),'11th November 1940')
   assert.equal(displayDate('1980-03'),'March 1980')
   assert.equal(displayDate('1982-03-22'),'22nd March 1982')
+  assert.equal(displayDate('2025-09-23',true),'23rd Sep 2025')
+  assert.equal(displayDate('2000-09',true),'Sep 2000')
+  assert.equal(displayDate('2000-12-26',true),'26th Dec 2000')
+  assert.equal(displayDate('1989-05-07',true),'7th May 1989')
+  assert.equal(displayDate('1989',true),'1989')
 })
 test('a disputed birthday can still have a reliable birth year',()=>{
   const row = {actor:{value:'http://www.wikidata.org/entity/Q9'},precision:{value:'11'}}
@@ -82,17 +87,23 @@ test('140 rotating films and extra search results have distinct IDs and sourced 
     assert.match(poster.src,/^https:\/\/(thumb|upload)\.wikimedia\.org\/wikipedia\//)
   }
 })
-test('one or two early classics, every decade from the 1960s to 2010s and no immediate repeats',()=>{
+test('one to three pre-1950 titles spread across rows with no immediate repeats',()=>{
   let previous = []
-  for (let i=0;i<100;i++) {
-    const films = sampleMovies(previous)
+  for (const [roll,expected] of [[0,1],[.69,1],[.70,2],[.949,2],[.95,3],[.99,3]]) {
+    let first = true
+    const films = sampleMovies(previous,()=>{
+      if (!first) return Math.random()
+      first=false
+      return roll
+    })
     const ids = films.map(f=>f.id)
     assert.equal(films.length,12)
     assert.equal(new Set(ids).size,12)
     assert.ok(ids.every(id=>!previous.includes(id)))
-    const early = films.filter(f=>f.year<1960).length
-    assert.ok(early === 1 || early === 2)
-    for (let decade=1960;decade<=2010;decade+=10) {
+    assert.equal(films.filter(f=>f.year<1950).length,expected)
+    assert.ok(films.slice(0,6).filter(f=>f.year<1950).length<=1)
+    for (let i=0;i<12;i+=3) assert.ok(films.slice(i,i+3).filter(f=>f.year<1970).length<=1)
+    for (let decade=1970;decade<=2010;decade+=10) {
       const count = films.filter(f=>f.year>=decade && f.year<decade+10).length
       assert.ok(count === 1 || count === 2)
     }

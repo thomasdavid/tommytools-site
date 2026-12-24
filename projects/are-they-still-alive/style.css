@@ -70,9 +70,11 @@ footer .plain,.sources .plain{font-size:14px;font-weight:500}
 #cast-title{padding:6px 0}
 ul{list-style:none;padding:0}
 #people li{overflow-wrap:anywhere}
+#people li>div{container-type:inline-size}
 #people a{text-decoration:none}
 #people a:hover{text-decoration:underline}
-#people strong,#people small{display:block;font-weight:450;line-height:1.35;font-size:clamp(14px,1.15vw,16px)}
+#people strong,#people small{display:block;font-weight:450;line-height:1.35}
+#people strong{white-space:nowrap;font-size:min(9.4cqi,clamp(14px,1.15vw,16px))}
 #people small{color:var(--muted);font-size:14px;margin-top:3px}
 #people .dead strong{font-weight:650}
 .portrait{position:relative;display:grid;place-items:center;width:100%;aspect-ratio:1/1.08;background:#e8e9ea;color:#6b6d70;font:400 45px var(--display);overflow:hidden}
@@ -124,7 +126,6 @@ dialog button{width:40px}
  #films strong{font-size:14px;margin:7px 0 1px}
  #films a>span:last-child{font-size:13px}
  #people{grid-template-columns:repeat(2,minmax(0,1fr))}
- #people strong{font-size:14px}
  form{--submit:84px}
  input,.viewing input{padding:0 31px 0 11px;font-size:16px}
  #clear{width:33px}

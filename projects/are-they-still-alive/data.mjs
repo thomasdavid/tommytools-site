@@ -135,10 +135,11 @@ function dateOf(date, precision) {
   return date.value.slice(0,level === 9 ? 4 : level === 10 ? 7 : 10)
 }
 
-export function displayDate(date) {
+export function displayDate(date, compact = false) {
   const [year,month,day] = date.split('-').map(Number)
   if (!month) return String(year)
-  const name = new Date(2000,month-1,1).toLocaleString('en-GB',{month:'long'})
+  const monthName = new Date(2000,month-1,1).toLocaleString('en-GB',{month:'long'})
+  const name = compact ? monthName.slice(0,3) : monthName
   if (!day) return name + ' ' + year
   const ordinal = (day >= 11 && day <= 13) ? 'th' : (['th','st','nd','rd'][day%10] || 'th')
   return day + ordinal + ' ' + name + ' ' + year

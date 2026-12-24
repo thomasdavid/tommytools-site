@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 360" text-anchor="middle" font-family="Georgia,serif">
+<defs>
+<path id="rainbow" fill="none" stroke-width="13" d="M-24 264a144 144 0 0 1 288 0"/>
+<g id="tower"><path fill="#02745b" d="M0 218V72L10 41l10 31v146z"/><path fill="#1da075" d="M10 41v177H0V72z"/><path fill="#abe373" d="M0 72 10 41 6 73v112H4z"/></g>
+<g id="poppy"><circle r="4" fill="#e52b26"/><circle r="1.6" fill="#3f2112"/></g>
+<pattern id="field" width="36" height="32" patternUnits="userSpaceOnUse"><use href="#poppy" x="6" y="8"/><use href="#poppy" x="25" y="22"/><circle cx="15" cy="26" r="3" fill="#fc902a"/><circle cx="30" cy="5" r="2" fill="#f3bd32"/></pattern>
+</defs>
+<path fill="#f8e9ba" d="M0 0h240v360H0z"/>
+<g fill="#004e43" font-weight="bold"><text x="120" y="27" letter-spacing="3" font-size="14">THE</text>
+<text x="120" y="65" font-size="40" textLength="195" lengthAdjust="spacingAndGlyphs">WIZARD</text>
+<text x="120" y="99" font-size="35" font-style="italic">of Oz</text></g>
+<use href="#rainbow" stroke="#df4030"/><use href="#rainbow" stroke="#f59429" y="12"/><use href="#rainbow" stroke="#ffcd33" y="24"/><use href="#rainbow" stroke="#75ad54" y="36"/><use href="#rainbow" stroke="#5899a5" y="48"/>
+<g transform="translate(0 104) scale(1 .72)"><use href="#tower" x="110"/><use href="#tower" x="90" y="32"/><use href="#tower" x="130" y="19"/><use href="#tower" x="149" y="62"/><use href="#tower" x="73" y="44"/><use href="#tower" x="52" y="92"/><use href="#tower" x="167" y="85"/></g>
+<path fill="#3e7539" d="M0 225q75-5 117 21 51-25 123-25v139H0z"/>
+<path fill="url(#field)" d="M0 235q75-5 117 21 51-25 123-25v125H0z"/>
+<path fill="#ffcb34" d="M114 240q52 8-7 17-92 14 6 33 55 10-20 23-58 10-91 47h197q65-66-56-78-84-9-26-21 57-12 4-21z"/>
+<path stroke="#cc7728" stroke-width="2" d="m29 338 185 4M142 325l-14 17m41 1-6 18m-87-20-20 19m31-46 127 4m-50-26-22 8m-23-20-15 9"/>
+</svg>

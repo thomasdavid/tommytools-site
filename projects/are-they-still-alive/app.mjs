@@ -1,5 +1,5 @@
-import {classics} from './classics.mjs'
-import {getFilm, addMainCast, suggestions, searchTerms, combine, fold, isId, displayDate, statistics, portraits} from './data.mjs'
+import {classics} from './classics.mjs?v=2'
+import {getFilm, addMainCast, suggestions, searchTerms, combine, fold, isId, displayDate, statistics, portraits} from './data.mjs?v=2'
 
 const $ = selector => document.querySelector(selector)
 const make = (tag, text, cls) => {
@@ -24,7 +24,7 @@ const input = $('#query')
 const menu = $('.dropdown')
 const list = $('#matches')
 const summary = $('#details')
-let film, stats, scope, filter, visible
+let film, stats, visible
 let load, portraitRequest
 const cache = new Map()
 const photoCache = new Map()
@@ -110,11 +110,11 @@ function showMatches(results, message = '') {
   menu.hidden = false
   highlight(matches.findIndex(m=>m.id===previous))
 }
-function runSearch() {
+function runSearch(submitted = false) {
   hideSearch()
   const query = input.value.trim()
   $('#clear').hidden = !input.value
-  if (query.length < 2) return
+  if (!query || (query.length < 2 && submitted !== true)) return
   const key = query.toLowerCase()
   if (searchCache.has(key)) {
     const saved = searchCache.get(key)
@@ -122,7 +122,7 @@ function runSearch() {
     return
   }
   const norm = fold(searchTerms(query).term)
-  const local = combine(classics.filter(m=>fold(m.title).includes(norm)),query)
+  const local = combine(classics.filter(m=>(' '+fold(m.title)).includes(' '+norm)),query)
   showMatches(local,local.length ? '' : 'Looking for movies…')
   const controller = searchRequest = new AbortController()
   waiting = true
@@ -142,7 +142,7 @@ function runSearch() {
     }
   },320)
 }
-input.oninput = runSearch
+input.oninput = () => runSearch()
 input.onfocus = () => { if (menu.hidden && input.value.trim()) runSearch() }
 input.onkeydown = e => {
   if (e.key === 'Escape') { e.preventDefault(); hideSearch(); return }
@@ -154,12 +154,13 @@ input.onkeydown = e => {
 }
 $('form').onsubmit = e => {
   e.preventDefault()
-  if (matches.length) choose(matches[selected < 0 ? 0 : selected])
-  else if (waiting) autoPick = true
+  if (selected >= 0) choose(matches[selected])
+  else if (waiting && fold(matches[0]?.title || '') !== fold(searchTerms(input.value).term)) autoPick = true
+  else if (matches.length) choose(matches[0])
   else {
     input.focus()
-    if (input.value.trim().length < 2) showMatches([],'Enter at least two characters to find a movie.')
-    else { runSearch(); autoPick = true }
+    if (!input.value.trim()) showMatches([],'Enter a movie title to search.')
+    else { runSearch(true); autoPick = true; if (matches.length && !waiting) choose(matches[0]) }
   }
 }
 function outside(e) { if (!$('form').contains(e.target)) hideSearch() }
@@ -176,7 +177,7 @@ function message(text, retry = false) {
     notice.append(' ',button)
   }
 }
-function render(movie, requested) {
+function render(movie) {
   film = movie
   document.title = movie.title + (movie.year ? ' (' + movie.year + ')' : '') + ' · Are they still alive?'
   summary.hidden = false
@@ -185,60 +186,33 @@ function render(movie, requested) {
   $('#cover').replaceChildren(...(featured.has(movie.id) ? [cover(movie.id)] : []))
   $('#source').href = record(movie.id)
   $('#updated').textContent = 'Checked ' + new Date(movie.checked).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})
-  $('#mainCast').disabled = !movie.main?.length
-  setScope(requested)
-}
-function setScope(requested) {
-  scope = requested === 'main' && film.main?.length ? 'main' : 'all'
+  // The starring list determines display order only. All people enter the same calculation.
   const main = (film.main || []).map(id=>film.cast.find(p=>p.id === id)).filter(Boolean)
-  const people = scope === 'main' ? main : [...main,...film.cast.filter(p=>!main.includes(p))]
+  const people = [...main,...film.cast.filter(p=>!main.includes(p))]
   stats = statistics(people)
-  $('#mainCast').setAttribute('aria-pressed',String(scope==='main'))
-  $('#allCast').setAttribute('aria-pressed',String(scope==='all'))
-  const percent = stats.percent
+  const percent = stats.percentDead
   $('#percent').textContent = percent == null ? '—' :
     (percent > 0 && percent < 1 ? '<1' : percent > 99 && percent < 100 ? '>99' : Math.round(percent)) + '%'
-  $('#estimate').textContent = percent == null ? 'No usable birth dates' : 'presumed alive'
-  $('.bar').hidden = percent == null
-  $('.bar div').style.width = (percent || 0) + '%'
+  $('#estimate').textContent = percent == null ? 'No usable birth dates' : 'are dead'
+  $('.score').classList.toggle('empty',percent == null)
   $('#breakdown').textContent = !people.length ? 'No cast records found for this movie.' :
-    stats.alive + ' of ' + stats.counted + ' presumed alive · ' + stats.dead + ' deceased · ' + stats.excluded + ' excluded'
-  const limitation = !main.length ? 'No matching “Starring” list available. Showing all listed actors.' :
-    scope === 'main' && film.unmatched ? film.unmatched + ' starring credits could not be matched to the cast.' : ''
-  $('#limitation').textContent = limitation
-  $('#limitation').hidden = !limitation || !people.length
+    (stats.counted ? stats.dead + ' of ' + stats.counted + (stats.dead === 1 ? ' has died. ' : ' have died. ') + stats.alive + ' presumed alive.' : '') +
+    (stats.excluded ? ' ' + stats.excluded + ' excluded for missing or uncertain dates.' : '')
   $('#credits').hidden = !people.length
-  $('#cast-title').textContent = scope === 'main' ? 'Main cast' : 'All listed cast'
   $('.sources .wiki')?.remove()
   if (film.article) {
-    const wiki = link('Wikipedia ↗',article(film.article))
+    const wiki = link('Wikipedia',article(film.article))
     wiki.className = 'wiki'
     $('#source').after(wiki)
   }
-  $('#announce').textContent = film.title + '. ' + $('#cast-title').textContent + '. ' + $('#breakdown').textContent
-  setFilter('all')
-}
-for (const [mode,button] of [['main',$('#mainCast')],['all',$('#allCast')]]) {
-  button.onclick = () => {
-    history.replaceState(null,'','#' + film.id + (mode==='all' ? '-all' : ''))
-    setScope(mode)
-  }
-}
-function setFilter(next) {
-  filter = next
+  $('#announce').textContent = film.title + '. ' + $('.score').textContent + '. ' + $('#breakdown').textContent
   visible = 12
-  for (const button of document.querySelectorAll('[data-filter]')) {
-    const group = button.dataset.filter
-    button.setAttribute('aria-pressed',String(filter === group))
-    button.querySelector('span').textContent = group === 'all' ? stats.rows.length : stats[group]
-  }
   showPeople()
 }
-for (const button of document.querySelectorAll('[data-filter]')) button.onclick = () => setFilter(button.dataset.filter)
 $('#more').onclick = () => { visible += 24; showPeople() }
 function detailsFor(p) {
   const born = p.birthDate ? 'Born ' + displayDate(p.birthDate) : 'Excluded · birth year unknown'
-  if (p.conflict) return ['Conflicting dates','Excluded from estimate']
+  if (p.conflict) return [p.deathDate ? 'Died ' + displayDate(p.deathDate) : 'Conflicting dates','Excluded · birth years disagree']
   if (p.died) return [p.deathDate ? 'Died ' + displayDate(p.deathDate) : 'Died · date unknown',born]
   return p.birthDate ? [p.label, born] : ['No birth year','Excluded from estimate']
 }
@@ -247,8 +221,7 @@ function showPeople() {
   portraitRequest = new AbortController()
   const people = $('#people')
   people.replaceChildren()
-  const filtered = stats.rows.filter(p=>filter === 'all' || filter === p.group)
-  const shown = filtered.slice(0,visible)
+  const shown = stats.rows.slice(0,visible)
   const slots = []
   for (const p of shown) {
     const card = make('li',null,p.group)
@@ -261,9 +234,7 @@ function showPeople() {
     card.append(avatar,meta)
     people.append(card)
   }
-  $('#more').hidden = filtered.length <= shown.length
-  $('#none').hidden = filtered.length !== 0
-  $('#none').textContent = 'No actors in this group.'
+  $('#more').hidden = stats.rows.length <= shown.length
   $('#photos').hidden = true
   $('#photos ul').replaceChildren()
   fillPhotos(slots, portraitRequest.signal)
@@ -301,8 +272,7 @@ async function navigate(force = false) {
   load?.abort()
   portraitRequest?.abort()
   clearSearch()
-  const [id,mode] = location.hash.slice(1).split('-')
-  const requested = mode === 'all' ? 'all' : 'main'
+  const [id] = location.hash.slice(1).split('-')
   const valid = isId(id)
   const controller = load = new AbortController()
   film = null
@@ -315,7 +285,7 @@ async function navigate(force = false) {
   if (!valid) return
   const saved = cache.get(id) || featured.get(id)
   if (saved && !force) {
-    render(saved,requested)
+    render(saved)
     if (Date.now() - saved.checked < 12*3600000) { message(''); return }
   }
   message(saved && !force ? 'Checking for updated credits…' : 'Looking up the cast…')
@@ -325,17 +295,16 @@ async function navigate(force = false) {
     catch {
       if (saved?.main?.length) {
         next.main = saved.main.filter(actor=>next.cast.some(p=>p.id === actor))
-        next.savedMain = true
       }
     }
     if (controller.signal.aborted) return
     if (saved?.cast.length && !next.cast.length) throw Error('Empty response')
     cache.set(id,next)
-    render(next,location.hash.endsWith('-all') ? 'all' : 'main')
-    message(next.savedMain ? 'Using the saved list of starring credits.' : '')
+    render(next)
+    message('')
   } catch {
     if (controller.signal.aborted) return
-    if (saved) render(saved,requested)
+    if (saved) render(saved)
     message(saved ? 'Live update unavailable. Showing saved credits.' : 'The cast could not be loaded. Please try again.',true)
   }
 }

@@ -18,6 +18,7 @@ async function request(base, params, signal, ms) {
 export function asMovie(page) {
   const desc = page.terms?.description?.[0] || ''
   const id = page.pageprops?.wikibase_item
+  if (/disambiguation/i.test(desc)) return
   const suffix = /\s+\((?:(?:18|19|20)\d\d )?(?:[\w-]+ ){0,3}film\)$/i
   // Prefix results can include a film score, franchise, book or video game.
   const movieDescription = /^(?:18|19|20)\d\d\b.{0,75}?\b(?:film|movie)\b(?!\s+(?:series|score|soundtrack|franchise|festival|trilogy|poster|studio|award|adaptations)\b)/i
@@ -44,7 +45,7 @@ export function combine(movies, query) {
 }
 
 export async function suggestions(query, signal) {
-  const {term} = searchTerms(query)
+  const {term,year} = searchTerms(query)
   const params = {action:'query', generator:'prefixsearch', gpssearch:term, gpslimit:35,
     prop:'pageprops|pageterms', ppprop:'wikibase_item', wbptterms:'description',
     redirects:1, format:'json', formatversion:2, origin:'*'}
@@ -52,9 +53,20 @@ export async function suggestions(query, signal) {
   try {
     const data = await request('https://en.wikipedia.org/w/api.php', params, signal, 5500)
     results = combine((data.query?.pages || []).sort((a,b) => a.index-b.index).map(asMovie), query)
+    // Very short names such as Us get buried under matches for the same prefix.
+    // Ask for the exact disambiguated title prefix before falling back to aliases.
+    if (term.length <= 3 && !results.some(m => fold(m.title) === fold(term))) {
+      const {gpslimit, gpssearch, ...common} = params
+      const gsrsearch = 'intitle:"'+fold(term)+'" intitle:film' + (year ? ' intitle:'+year : '')
+      const exact = await request('https://en.wikipedia.org/w/api.php',
+        {...common,generator:'search',gsrsearch,gsrlimit:20},signal,5000)
+      const more = (exact.query?.pages || []).sort((a,b)=>a.index-b.index).map(asMovie)
+      results = combine([...results,...more.filter(m=>m && fold(m.title)===fold(term))],query)
+    }
     if (results.length) return results
   } catch (error) {
     if (signal.aborted) throw error
+    if (results?.length) return results
   }
   // Also match aliases, articles omitted from a title and films without English Wikipedia pages.
   const data = await request('https://www.wikidata.org/w/api.php',
@@ -107,6 +119,15 @@ export function displayDate(date) {
   return day + ordinal + ' ' + name + ' ' + year
 }
 
+// Keep only the precision on which multiple sources agree.
+function sharedDate(first, next) {
+  if (!first || first === next) return next
+  for (const length of [7,4]) {
+    if (first.slice(0,length) === next.slice(0,length)) return next.slice(0,length)
+  }
+  return ''
+}
+
 export function parseFilm(id, rows) {
   const cast = new Map(), years = []
   let title = '', article = ''
@@ -122,13 +143,15 @@ export function parseFilm(id, rows) {
     const birthDate = dateOf(row.dob, row.precision)
     const deathDate = dateOf(row.end, row.endPrecision)
     if (birthDate) {
-      if (person.birthDate && person.birthDate !== birthDate) person.conflict = true
-      person.birthDate = birthDate
+      person.birthDate = sharedDate(person.birthDate,birthDate)
+      if (!person.birthDate) person.conflict = true
       person.born = +birthDate.slice(0,4)
     }
     if (row.hasDeath?.value === 'true') {
-      if (deathDate && person.deathDate && person.deathDate !== deathDate) person.conflict = true
-      person.deathDate = deathDate || person.deathDate || ''
+      if (deathDate && !person.uncertainDeath) {
+        person.deathDate = sharedDate(person.deathDate,deathDate)
+        if (!person.deathDate) person.uncertainDeath = true
+      }
       person.died = +person.deathDate.slice(0,4) || 'unknown'
     }
     if (Number(row.billing?.value) > 0) person.order = Math.min(person.order ?? Infinity, +row.billing.value)
@@ -239,6 +262,6 @@ export function statistics(cast, nowYear = new Date().getFullYear()) {
   const alive = rows.filter(p => p.group === 'alive').length
   const dead = rows.filter(p => p.group === 'dead').length
   const counted = alive + dead
-  const percent = counted ? (100 * alive / counted) : null
-  return {rows, alive, dead, counted, percent, excluded:rows.length - counted}
+  const percentDead = counted ? (100 * dead / counted) : null
+  return {rows, alive, dead, counted, percentDead, excluded:rows.length - counted}
 }

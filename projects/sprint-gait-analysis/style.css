@@ -320,3 +320,54 @@ dialog p{margin-bottom:8px;font-size:.9375rem}
 }
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 
+/* One step, aligned at the hips across the four observed phases. */
+#reviewForm{font-weight:750}
+#formOverview,#stepContext,#phaseStory,#poseHelp,#formKey{margin-block:8px;max-width:95ch}
+#formOverview,#phaseStory{font-size:.9375rem;color:var(--ink)}
+#stepContext{font-weight:600;color:var(--teal)}
+#stepNav{flex-wrap:nowrap;gap:6px}
+#stepNav select{width:auto;min-height:40px}
+#poses{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-block:1px solid var(--line);margin-top:16px;background:white}
+#poses button{flex-direction:column;justify-content:space-between;font-size:.9375rem;color:var(--teal);gap:3px;padding:10px 0 8px;border-bottom:3px solid transparent;min-width:0}
+#poses button+button{border-left:1px solid var(--line)}
+#poses button:last-child{border-right:none}
+#poses button:disabled{color:var(--muted);background:#f2f5f5}
+#poses button span:last-child{color:var(--muted);font-weight:500;font-size:.8125rem}
+#poses button[aria-current=true]{border-bottom-color:var(--marker);background:var(--selected)}
+#poses button:enabled:hover{background:#e9f4f4}
+#poses svg{height:clamp(110px,16vw,172px);width:100%;stroke-linecap:round;stroke-width:2.5;overflow:hidden}
+#poses .plumb{stroke:#70858b;stroke-dasharray:3 3;stroke-width:1}
+#poses .arm{stroke:#87999e;stroke-width:1.75}
+#poses .spine,#poses .otherLeg{stroke:var(--teal)}
+#poses .focusLeg{stroke:var(--marker)}
+#poses circle{fill:white;stroke-width:1.7}
+#poseHelp,#formKey{font-size:.8125rem}
+#mechanics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 28px;margin:18px 0}
+#mechanics section{min-width:0}
+#mechanics table{background:none;white-space:normal}
+#mechanics th,#mechanics td{position:static;background:none;padding:6px 8px;font-size:.875rem;box-shadow:none;line-height:1.3}
+#mechanics thead th{background:#e6edef;color:var(--ink);font-weight:700}
+#mechanics th:first-child{text-align:left}
+#mechanics tbody th{font-weight:500}
+#mechanics td{width:24%;font-weight:650;white-space:nowrap}
+#mechanics td:last-child{color:var(--muted);font-weight:450}
+#mechanics tr{cursor:default}
+#mechanics tbody tr:hover{background:var(--selected)}
+@media(max-width:740px){
+  #mechanics{grid-template-columns:minmax(0,1fr)}
+  #poses button{font-size:.8125rem;letter-spacing:-.02em}
+  #poses button span:last-child{font-size:.75rem}
+  #poses svg{height:clamp(82px,26vw,135px)}
+  #formHead{font-size:1.125rem}
+  #stepNav .minor{font-size:.8125rem;padding-inline:8px}
+  #stepNav select{padding-inline:4px}
+  #mechanics th,#mechanics td{padding:7px 5px}
+  .tabs{gap:4px;flex-wrap:wrap}
+}
+@media(max-width:420px){
+  #formHead{flex-basis:100%}
+  #stepNav{width:100%;justify-content:space-between;margin-top:2px}
+  #stepNav select{flex:1}
+  #poses button{font-size:.75rem}
+  #mechanics th,#mechanics td{font-size:.8125rem}
+}

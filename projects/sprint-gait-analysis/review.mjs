@@ -43,7 +43,7 @@ const middle=(a,b)=>(a.x+b.x)/2;
 
 // Identify support from the marked shoe in original image coordinates.
 // A pose model's left/right tracks may swap at the crossing.
-function supportLeg(points,mark,px){
+export function supportLeg(points,mark,px){
   if(!points||![23,24,25,26,31,32].every(i=>visible(points[i])))return null;
   const left=distance(points[31],mark),right=distance(points[32],mark);
   if(Math.min(left,right)>.12*px||Math.abs(left-right)<.055*px)return null;
@@ -92,13 +92,28 @@ export function formAt(run,mark,next){
     anklePct:(p[27+side].x-middle(p[23],p[24]))*dir/px*100,
     passMs:crossing(local,side,mark,run),support:null
   };
-  if(!valid||hz<24||run.approximateTimestamps)return form;
+  form.support=fullSupportAt(run,mark,next);
+  return form;
+}
+
+export function projectedMark(run,mark,frame){
+  if(!run.corrected)return mark;
+  const start=nearest(run.frames,mark.t)?.shift,end=frame?.shift;
+  if(!start?.valid||!end?.valid)return null;
+  return {x:mark.x-start.x+end.x,y:mark.y-start.y+end.y};
+}
+
+export function fullSupportAt(run,mark,next){
+  const {info:{dir,px},frames,factor,hz}=run;
+  const dt=(mark.off-mark.t)/factor;
+  if(mark.off==null||dt<=.024||dt>=.32||(next&&mark.off>=next.t)||hz<24||run.approximateTimestamps)return null;
   // Approximate full support with the *interior* stance frame where
   // the planted heel-to-toe midpoint is most nearly under the pelvis.
-  let best=Infinity;
+  let best=Infinity,support=null;
   for(const f of frames){
     if(f.t<=mark.t+1e-6||f.t>=mark.off-1e-6)continue;
-    const q=f.points,leg=supportLeg(q,mark,px);
+    const q=f.points,at=projectedMark(run,mark,f);
+    const leg=at&&supportLeg(q,at,px);
     if(leg==null||![29+leg,30-leg,28-leg].every(i=>visible(q[i])))continue;
     const hip=middle(q[23],q[24]);
     const residual=Math.abs(middle(q[29+leg],q[31+leg])-hip)/px;
@@ -108,11 +123,11 @@ export function formAt(run,mark,next){
     if(Math.min(thigh,shin)<.105*px||Math.max(thigh,shin)>.39*px)continue;
     const cos=((h.x-k.x)*(a.x-k.x)+(h.y-k.y)*(a.y-k.y))/(thigh*shin);
     best=residual;
-    form.support={t:f.t,leg,thigh:Math.atan2((k.x-h.x)*dir,k.y-h.y)*180/Math.PI,
+    support={t:f.t,leg,thigh:Math.atan2((k.x-h.x)*dir,k.y-h.y)*180/Math.PI,
       fold:Math.acos(Math.max(-1,Math.min(1,cos)))*180/Math.PI,
       heel:(heel.x-hip)*dir/px*100};
   }
-  return form;
+  return support;
 }
 
 export function reviewMetrics(run,{path,rows,after}){

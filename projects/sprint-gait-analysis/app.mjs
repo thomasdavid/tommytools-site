@@ -2,9 +2,11 @@ import {clamp,nearest,poseAngles} from './analysis.mjs?v=2';
 import {frameLimit,readClip,scanVideo,analyseClip,contactSheet,seek,createPose,waitVideo} from './video.mjs?v=5';
 import {cameras} from './camera.mjs';
 import {cameraSettings,cameraLabel,phoneMotion,motionSummary,levelLabel,bodyGuide,rangeLabel,measureLane} from './capture.mjs';
-import {prepare,calculate,types,measuredAngle} from './report.mjs?v=6';
-import {pointOnVideo,paint,plot} from './draw.mjs?v=6';
-import {kph} from './review.mjs?v=6';
+import {prepare,calculate,types,measuredAngle} from './report.mjs?v=7';
+import {pointOnVideo,paint,plot} from './draw.mjs?v=7';
+import {kph} from './review.mjs?v=7';
+import {mechanicsFields} from './mechanics.mjs?v=7';
+import {prepareView,showForm,markPhase} from './form-view.mjs?v=7';
 
 const $=id=>document.getElementById(id);
 const show=(id,yes=true)=>$(id).hidden=!yes;
@@ -122,13 +124,16 @@ function refresh(t=video.currentTime){
   const track=f?.points;
   $('readout').style.right=track&&zoom===1&&track[23].x>.7*canvas.width?'44%':'';
   magnify(track?{x:(track[23].x+track[24].x)/2,y:(track[23].y+track[24].y)/2}:landing&&run?.info?.px?{x:landing.x,y:landing.y-.41*run.info.px}:null);
-  const support=step?result.forms[step-1]?.support:null;
+  const sequence=result?.phases[shownStep];
+  const support=step?result.phases[step-1]?.support?.full??result.forms[step-1]?.support:null;
+  const atToe=!!f&&f===sequence?.toe?.frame;
+  const atPeak=!!f&&f===sequence?.front?.frame;
   const fullSupport=support&&f&&Math.abs(f.t-support.t)<.45/run.fileHz?support:null;
   const atTouchdown=landing&&Math.abs(t-landing.t)<.7/run.fileHz?landing:null;
-  paint(canvas,{points:f?.points,dir:run?.info.dir,show:$('bones').checked,landing,step,atTouchdown,fullSupport,mark:a,pin:pin&&Math.abs(pin.t-t)<.1?pin:null});
+  paint(canvas,{points:f?.points,dir:run?.info.dir,show:$('bones').checked,landing,step,atTouchdown,fullSupport,atToe:atToe?sequence.toe:null,atPeak:atPeak?sequence.front:null,mark:a,pin:pin&&Math.abs(pin.t-t)<.1?pin:null});
   const inRange=run&&t>=run.from-.001&&t<=run.to+.002;
-  const phase=fullSupport?' · Support':atTouchdown?' · Landing':'';
-  say('badge',action?'Tap frame':!run?pins.length?'Athlete selected':'':!inRange?'Outside trim':step?'Step '+step+phase:run.manual?'Manual':!f?.points?'Pose unclear':types[run.start.kind]);
+  const phase=fullSupport?' · Support':atTouchdown?' · Landing':atToe?' · Toe-off':atPeak?' · Front peak':'';
+  say('badge',action?'Tap frame':!run?pins.length?'Athlete selected':'':!inRange?'Outside trim':step?'Step '+step+phase:atPeak?'Step '+(shownStep+1)+' · Front peak':run.manual?'Manual':!f?.points?'Pose unclear':types[run.start.kind]);
   say('readout',mv&&Math.abs(mv.t-t)<.06*run.factor&&mv.speed!=null?formatSpeed(mv.speed)+(mv.acc!=null?'\n'+fmt(mv.acc,1,' m/s²'):''):'');
 }
 function stepBy(sign){
@@ -427,8 +432,9 @@ async function analyse(manual){
       approximateTimestamps:!!(clip.unknown||(!manual&&clip.fallback))});
     if(!manual&&!analysis.info.samples.length)throw Error('No clear pose found. Check the trim, reselect the runner or mark steps manually.');
     run=analysis;history=[];selected=null;pending=null;
-    mode('result');tab(manual||run.start.kind==='fly'?'steps':'overview');render();
-    const formIndex=result.forms.findIndex((f,i)=>f?.support&&result.rows[i].strideM!=null);
+    mode('result');tab(manual||!run.contacts.length?'steps':run.start.kind==='fly'?'form':'overview');render();
+    const complete=result.phases.findIndex((p,i)=>p.touch&&p.support&&p.toe&&p.front&&result.rows[i].strideM!=null);
+    const formIndex=complete>=0?complete:result.forms.findIndex((f,i)=>f?.support&&result.rows[i].strideM!=null);
     const clearIndex=formIndex>=0?formIndex:result.forms.findIndex(Boolean);
     const t=run.start.t??result.after[clearIndex]?.t??run.contacts[0]?.t??run.info.samples[0]?.t??from;
     setZoom(!manual&&run.info.px&&run.info.px<canvas.width*.21&&canvas.width>canvas.height*2.15?2:1);
@@ -454,6 +460,7 @@ function tab(name){
 }
 for(const btn of document.querySelectorAll('[data-tab]'))btn.onclick=()=>tab(btn.dataset.tab);
 on('jump',()=>{tab('steps');document.querySelector('[data-tab="steps"]').focus();$('results').scrollIntoView({block:'start'})});
+on('reviewForm',()=>{tab('form');document.querySelector('[data-tab="form"]').focus();$('results').scrollIntoView({block:'start'})});
 function list(id,rows){
   const grid=$(id).tagName==='DL'?$(id):document.createElement('dl');
   grid.replaceChildren();
@@ -503,12 +510,13 @@ function render(){
     'Fastest half-second of hip movement. '+(reference?'Scaled from standing height.':'Scaled from body proportions.'));
   $('formStep').replaceChildren(...rows.map((r,i)=>new Option('Step '+(i+1),i)));
   show('formStep',!!rows.length);
+  prepareView(result,run);
   shownStep=-2;
   const count=result.forms.filter(Boolean).length;
   say('formNote',count?(fly?'':'Start mechanics differ from upright sprinting. ')+
     'Knees visible at '+count+' of '+rows.length+' landings. Offsets use standing height.'+(run.precise?'':' Frame timing is approximate.'):
     !rows.length?'Mark a landing to review it.':'No reliable view of both legs at touchdown. Check the side view and selected athlete.');
-  show('touchCheck',!!count);show('supportCheck',!!count);
+  show('touchCheck',!!count);show('supportCheck',!!count||result.phases.some(p=>p.support));
   $('startKind').value=kind;
   const explain=run.start.auto?(fly?'No clear stationary start detected. ':'Suggested from early movement and hand positions. Check the start type. '):'';
   say('startNote',explain+(fly?'Landing times start at the first contact. Select a start type to mark first movement.':run.start.t==null?'Pause on the first frame of movement, then set it below.':('First movement at '+fmt(run.start.t,3,' s')+' in the file. '+(launch?.release!=null?'Review push-off at '+fmt(launch.release,3,' s')+'.':'Mark the final frame with the front shoe planted.')+(run.changing?'':' Projection uses hip travel '+(launch?.release!=null?'around push-off.':'early in the drive.')))));
@@ -555,10 +563,25 @@ function showSpeeds(){
 $('speedUnit').onchange=()=>{
   showSpeeds();$('distances').lastChild.querySelector('dd').textContent=formatSpeed(result.avg.hipSpeed);
   drawPlot();table();refresh();
+  showForm(result,run,Math.max(0,shownStep),openPhase,formatSpeed);
+  markPhase(result.phases[shownStep],video.currentTime,run.fileHz);
 };
+function openPhase(i,key){
+  const at=result.phases[i]?.[key]?.frame.t;
+  if(at==null)return;
+  stopAction();selected=result.after[i];$('bones').checked=true;
+  setTime(at+.05/run.fileHz);table();goViewer();
+}
+function browseStep(i){
+  if(!result?.after[i])return;
+  stopAction();selected=result.after[i];setTime(selected.t+.05/run.fileHz);table();
+}
+$('detailStep').onchange=()=>browseStep(num('detailStep'));
+on('priorContact',()=>browseStep(num('detailStep')-1));
+on('nextContact',()=>browseStep(num('detailStep')+1));
 function goContact(i,support=false){
   stopAction();selected=result.after[i];
-  const t=(support?result.forms[i]?.support?.t:null)??selected.t;
+  const t=(support?result.rows[i].fullSupportFileS:null)??selected.t;
   setTime(t+.05/run.fileHz);table();goViewer();
 }
 $('formStep').onchange=()=>goContact(num('formStep'));
@@ -575,13 +598,13 @@ function formReading(i){
   if(i<0)return;
   $('formStep').value=i;
   const f=result.forms[i];
-  $('goSupport').disabled=!f?.support;
+  const m=result.phases[i]?.support?.full??f?.support;
+  $('goSupport').disabled=!m;
   const pass=f?.passMs;
   const timing=pass==null?'':pass===0?' Knees passed on this frame.':
     ' Knees passed about '+Math.round(Math.abs(pass))+' ms '+(pass<0?'before':'after')+' contact.';
   say('touchText',f?'Swing knee '+offset(f.kneeGapPct,'the stance knee')+'.'+timing+
     ' Landing ankle '+offset(f.anklePct,'the hips')+'.':'The legs or landing foot are unclear on this frame.');
-  const m=f?.support;
   say('supportText',m?'Swing thigh '+fmt(Math.abs(m.thigh),0,'°')+(m.thigh<0?' back':' forward')+
     ' from vertical, knee '+fmt(m.fold,0,'°')+'. Heel '+offset(m.heel,'the hips')+'.':
     'No clear frame with the planted foot under the hips.');
@@ -600,18 +623,21 @@ function syncTimeline(t,mv){
   const index=after.findLastIndex(c=>c.t<=t+.5/run.fileHz);
   if(shownStep!==index){
     shownStep=index;highlight(index);formReading(Math.max(0,index));
+    showForm(result,run,Math.max(0,index),openPhase,formatSpeed);
     const button=$('contacts').children[index],rail=$('contacts');
     if(button&&rail.scrollWidth>rail.clientWidth){
       const offset=button.offsetLeft-rail.scrollLeft;
       if(offset<0||offset+button.offsetWidth>rail.clientWidth)rail.scrollLeft=button.offsetLeft-rail.clientWidth/2;
     }
   }
+  markPhase(result.phases[index],t,run.fileHz);
   const point=mv&&Math.abs(mv.t-t)<.06*run.factor?mv:null;
   say('motionReading',$('curve').value==='acc'?fmt(point?.acc,1,' m/s²'):formatSpeed(point?.speed));
   const row=rows[index];
   say('lengthReading',fmt($('lengthCurve').value==='stride'?row?.strideM:row?.lengthM,2,' m'));
   say('angleReading',fmt(row?.[$('angleCurve').value],0,'°'));
 }
+const angleTimes={supportKneeDeg:'fullSupportFileS',toeSplitDeg:'toeOffFileS',frontThighDeg:'frontFileS',frontAxisDeg:'frontFileS'};
 function drawPlot(){
   const {path,after,rows,peak}=result;
   const acc=$('curve').value==='acc';
@@ -619,14 +645,14 @@ function drawPlot(){
     stopAction();setTime(t);goViewer();
   }};
   const series=path.map(p=>({t:p.t,value:acc?p.acc:speedNumber(p.speed)}));
-  const byStep=field=>rows.map((r,i)=>({t:after[i].t,value:r[field]}));
+  const byStep=field=>rows.map((r,i)=>({t:angleTimes[field]?r[angleTimes[field]]:after[i].t,value:r[field]})).filter(p=>Number.isFinite(p.t));
   plot($('motionPlot'),{...base,samples:series,continuous:true,peak:acc?null:peak,
     unit:acc?'m/s²':speedLabel(),name:acc?'Hip acceleration':'Hip speed'});
   const length=$('lengthCurve').value;
   const angle=$('angleCurve').value;
   plot($('lengthPlot'),{...base,samples:byStep(length==='stride'?'strideM':'lengthM'),
     unit:'m',name:length==='stride'?'Stride length':'Step length'});
-  plot($('anglePlot'),{...base,samples:byStep(angle),unit:'degrees',name:$('angleCurve').selectedOptions[0].text+' at landing'});
+  plot($('anglePlot'),{...base,samples:byStep(angle),unit:'degrees',name:$('angleCurve').selectedOptions[0].text+(angleTimes[angle]?'':' at landing')});
   $('axis').replaceChildren();
   for(let i=0;i<=2;i++){
     const span=document.createElement('span');
@@ -634,7 +660,7 @@ function drawPlot(){
     $('axis').append(span);
   }
   const hint=$('chart').hidden?'Choose a landing to inspect its frame.':
-    'File time. Dots show estimates at landing.'+(!acc&&peak?' Shading marks the fastest 0.5 s.':'')+
+    'File time. Dots mark the measured frames.'+(!acc&&peak?' Shading marks the fastest 0.5 s.':'')+
     (acc?' Acceleration is sensitive to small tracking errors.':'');
   say('profileText',hint);
 }
@@ -736,7 +762,8 @@ on('undo',()=>{if(history.length){stopAction();run.contacts=history.pop();select
 function round(k,v){return typeof v==='number'?+v.toFixed(4):v}
 on('export',()=>{
   const keys=['step','timeS','lengthM','intervalMs','contactMs','flightMs','cadenceHz','speedMps','hipSpeedMps','accelerationMps2','shinDeg','trunkDeg','landingKneeDeg','swingKneeDeg',
-    'strideM','speedKph','kneeGapPct','kneePassMs','ankleOffsetPct','fullSupportFileS','swingThighDeg','supportSwingKneeDeg','swingHeelOffsetPct'];
+    'strideM','speedKph','kneeGapPct','kneePassMs','ankleOffsetPct','fullSupportFileS','swingThighDeg','supportSwingKneeDeg','swingHeelOffsetPct',
+    ...mechanicsFields.filter(key=>key!=='toeOffFileS')];
   const {steps,splits,...meta}=result.data;
   const capture=clip.capture;
   const cameraData={sourceWidth:clip.w,sourceHeight:clip.h,
@@ -783,7 +810,7 @@ function presentAnalysis(answer,withFrames=false){
     p.textContent=value;block.append(p);out.append(block);
   }
   section(null,f.assessment);
-  for(const [key,title] of Object.entries({mechanics:'Body angles',rhythm:'Contact and stride',speed:'Speed and acceleration',limitations:'Measurement limits'}))section(title,f[key]);
+  for(const [key,title] of Object.entries({mechanics:'Contact and posture',frontSide:'Front-side mechanics',rhythm:'Contact and stride',speed:'Speed and acceleration',limitations:'Measurement limits'}))section(title,f[key]);
   if(withFrames)section('Start in the images',types[f.visualStart]||types.unclear);
   say('aiModel',answer.model.replace(/^gpt-/,'GPT‑').replace(/-terra$/,' Terra'));
   analysisStatus('','Read AI analysis');

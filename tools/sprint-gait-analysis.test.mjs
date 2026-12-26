@@ -418,3 +418,81 @@ test('no grading from an obscured leg, missing toe-off or unreliable timing',()=
   run.frames[8].points[26].v=1;
   run.frames[8].points[32]=run.frames[8].points[31];assert.equal(formAt(run,mark),null);
 });
+import {contactMechanics,mechanicsFields} from '../projects/sprint-gait-analysis/mechanics.mjs';
+function sequence(dir=1,factor=1,shift=false){
+  const frames=[],px=200;
+  for(let i=0;i<=20;i++){
+    const dx=shift?i*3:0,dy=shift?i*.45:0;
+    const pos=(x,y)=>({x:300+x*dir+dx,y:y+dy,v:1});
+    const f=body(300,i*.01*factor),p=f.points;
+    const x=(i-5)*4,hip=100+(i===5?4:0);
+    p[23]=p[24]=pos(x,hip);
+    p[11]=p[12]=pos(x+10,hip-50);
+    const angleA=25-i*4;
+    const angleB=i<=12?-25+7.5*i:65-(i-12)*5;
+    const knee=angle=>pos(x+50*Math.sin(angle*Math.PI/180),hip+50*Math.cos(angle*Math.PI/180));
+    p[25]=knee(angleA);p[26]=knee(angleB);
+    p[27]=pos(0,194);p[29]=pos(-10,200);p[31]=pos(10,200);
+    const swingX=i<=10?x-18:2+7.8*(i-10),swingY=i<=10?161:161+3.3*(i-10);
+    p[28]=pos(swingX,swingY);p[30]=pos(swingX-10,swingY+6);p[32]=pos(swingX+10,swingY+6);
+    f.shift={x:dx,y:dy,valid:true};frames.push(f);
+  }
+  const run={frames,info:{dir,px},hz:100,fileHz:100/factor,factor,precise:true,usable:true,corrected:shift};
+  const mark={...frames[0].points[31],t:0,off:.1*factor};
+  const next={...frames[20].points[32],t:.2*factor};
+  const analyse=(incoming=200)=>contactMechanics(run,mark,next,null,{contactMs:100,flightMs:100,intervalMs:325},{intervalMs:incoming});
+  return {run,mark,next,analyse};
+}
+test('phase positions, trunk-referenced thigh angle and contact times survive mirroring, slowed files and camera shifts',()=>{
+  for(const [dir,factor,shift] of [[1,1,false],[-1,1,false],[-1,4,true],[1,8,true]]){
+    const {analyse}=sequence(dir,factor,shift);
+    const a=analyse(),v=a.values;
+    near(v.landingThighDeg,25);near(v.hipDropPct,2);
+    near(v.stanceSharePct,50);near(v.toeSplitDeg,65);
+    near(v.toeThighDeg,-15);near(v.toeSwingThighDeg,50);near(v.toeAnklePct,-10);
+    near(v.frontThighDeg,65);near(v.frontAxisDeg,65+Math.atan(.2)*180/Math.PI);
+    near(v.frontReturnDeg,40);near(v.frontToLandingMs,80);near(v.frontFromToeMs,20);
+    near(v.frontKneeHeightPct,-25*Math.cos(65*Math.PI/180));
+    near(v.kneeBendDeg,a.touch.knee-a.support.knee);
+    near(a.support.frame.t,.05*factor);near(v.toeOffFileS,.1*factor);near(v.frontFileS,.12*factor);
+  }
+});
+test('an incomplete interval, missing frames, or a peak cut off at the boundary withholds recovery without losing toe-off',()=>{
+  const {run,analyse}=sequence();
+  assert.equal(analyse(null).front,null);
+  const old=run.frames[12].points;
+  run.frames[12].points=null;
+  assert.equal(analyse().front,null);near(analyse().values.toeSplitDeg,65);
+  run.frames[12].points=old;
+  run.frames[12].points[26].v=.3;
+  assert.equal(analyse().front,null);
+  run.frames[12].points[26].v=1;
+  run.frames[20].points[26]={x:409,y:110,v:1};
+  assert.equal(analyse().front,null);
+});
+test('leg identity errors and missing toe-off cannot be papered over by a nearby position',()=>{
+  const {run,mark,analyse}=sequence();
+  const p=run.frames.at(-1).points;
+  [p[31],p[32]]=[p[32],p[31]];
+  assert.equal(analyse().values.frontReturnDeg,null);
+  mark.off=null;
+  const {values}=analyse();
+  assert.equal(values.toeThighDeg,null);assert.equal(values.supportKneeDeg,null);
+  near(values.frontThighDeg,65);assert.equal(values.frontFromToeMs,null);
+});
+test('imprecise recordings suppress times and gaps or changes of perspective prevent spatial comparisons',()=>{
+  const {run,analyse}=sequence();
+  run.precise=false;
+  const {values}=analyse();
+  near(values.frontThighDeg,65);near(values.toeSplitDeg,65);
+  for(const field of ['frontFromToeMs','frontToLandingMs','stanceSharePct'])assert.equal(values[field],null);
+  run.perspective=true;
+  assert.equal(analyse().values.hipDropPct,null);assert.equal(analyse().front,null);
+  run.perspective=false;
+  for(const flag of ['changing','manual','repeated']){
+    run[flag]=true;
+    const check=analyse().values;
+    for(const field of mechanicsFields)assert.equal(check[field],null);
+    run[flag]=false;
+  }
+});

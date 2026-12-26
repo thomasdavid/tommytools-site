@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#122531">
   <title>Sprint Gait Analysis — Tommy Tools</title>
   <link rel="icon" href="/611e7a94-79a0-4794-a9b9-d9aaa719858f.png">
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="style.css?v=7">
   <link rel="preload" href="../are-they-still-alive/fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
 </head>
 <body>
@@ -66,7 +66,7 @@
             <output id="lengthReading" for="seek lengthCurve" aria-live="off"></output><div class="graph" id="lengthPlot"></div>
           </div>
           <div class="trace">
-            <select id="angleCurve" aria-label="Angle at landing"><option value="shinDeg">Shin</option><option value="trunkDeg">Trunk</option><option value="landingKneeDeg">Knee</option></select>
+            <select id="angleCurve" aria-label="Angle to plot"><option value="shinDeg">Shin</option><option value="trunkDeg">Trunk</option><option value="landingKneeDeg">Knee</option><option value="supportKneeDeg">Support knee</option><option value="toeSplitDeg">Thigh split</option><option value="frontThighDeg">Front thigh</option><option value="frontAxisDeg">From trunk</option></select>
             <output id="angleReading" for="seek angleCurve" aria-live="off"></output><div class="graph" id="anglePlot"></div>
           </div>
           <div id="axis" aria-hidden="true"></div>
@@ -156,6 +156,7 @@
           <p id="formNote"></p>
           <div id="touchCheck"><button class="link" id="goTouch">Knees at touchdown</button><p id="touchText"></p></div>
           <div id="supportCheck"><button class="link" id="goSupport">Figure four at full support</button><p id="supportText"></p></div>
+          <button id="reviewForm" class="link">Full form analysis</button>
         </section>
         <div class="line bottom"><button id="edit" class="link">Edit setup</button><button id="jump" class="link">Review steps</button></div>
         <button id="analysisJump" class="link" hidden></button>
@@ -165,8 +166,26 @@
   <div id="notice" role="status" hidden></div>
   <section id="results" hidden>
     <div class="tabs"><div role="group" class="tablist" aria-label="Report views">
-      <button data-tab="steps" aria-controls="steps">Steps</button><button data-tab="overview" aria-controls="overview">Start &amp; splits</button>
+      <button data-tab="form" aria-controls="form">Form</button><button data-tab="steps" aria-controls="steps">Steps</button><button data-tab="overview" aria-controls="overview">Start &amp; splits</button>
     </div><button id="export" class="link">Export CSV</button></div>
+    <section id="form" class="tab" aria-labelledby="formHead" hidden>
+      <div class="line"><h2 id="formHead">Form by step</h2>
+        <div id="stepNav" class="actions">
+          <button class="minor" id="priorContact" aria-label="Previous landing">Previous</button>
+          <select id="detailStep" aria-label="Step to analyse"></select>
+          <button class="minor" id="nextContact" aria-label="Next landing">Next</button>
+        </div>
+      </div>
+      <p id="formOverview"></p>
+      <div id="formDetails">
+        <p id="stepContext"></p>
+        <div id="poses" role="group" aria-label="Open a phase in the video"></div>
+        <p id="poseHelp">Select a pose to open the video at that frame. Orange marks the leg in focus. The dashed line marks vertical at the hips.</p>
+        <p id="phaseStory"></p>
+        <div id="mechanics"></div>
+        <p id="formKey">Positions use a percentage of standing height. Positive means forward, above hip height for knee lift, or downward for hip drop. Positive peak timing means after toe-off. A median needs three readings from this run. A dash means insufficient evidence.</p>
+      </div>
+    </section>
     <div id="overview" class="tab">
       <div class="reportGrid">
         <div>
@@ -232,11 +251,15 @@
   <h3>Top speed</h3><p>Top speed is the fastest complete 0.5 seconds of estimated hip speed in this clip. The average weights samples by time and skips gaps. A short clip can miss your true maximum. Changes in scale, repeated frames and uncertain timestamps can hide the estimate. The speed selector changes the overlay, plot and step table. One m/s equals 3.6 km/h.</p>
   <h3>Form checks</h3><p>These are side-view observations. They cannot show a knee crossing the body’s centre line. At touchdown we compare the knees along the direction of travel and the landing ankle with the hip midpoint. Offsets are percentages of standing height. Where continuous frames show one clear change in knee order, the timing is relative to touchdown and rounded to the closest frame.</p>
   <p>For the figure four we look within ground contact for the frame where the middle of the planted shoe is closest to the hip vertical. We measure the swing thigh from downward vertical, the inside angle of its knee and the heel’s position relative to the hips. These checks draw on the <a href="https://simplifaster.com/articles/altis-kinogram-method/">ALTIS Kinogram Method</a> for upright sprinting. Starts have different mechanics. Individual positions vary and no angle is scored.</p>
+  <h3>Contact and front-side mechanics</h3>
+  <p>Each step in the Form view runs from the selected landing to the next one. Ground share is contact time divided by contact plus flight time. The support knee change compares the inside knee angle at landing with the angle at full support. Hip drop is the change in height over those same two frames. Neither measure gives peak loading or force.</p>
+  <p>Toe-off uses the last visible grounded frame. Thigh split is the angle between the two thigh directions. The front-side peak is the highest observed forward thigh angle from downward vertical between consecutive landings. It can occur before or after toe-off. The angle from the trunk uses the downward extension of the shoulder-to-hip line. It includes forward lean, so it can be larger during acceleration.</p>
+  <p>Thigh return is the change from that peak to the next landing when the same leg can be followed. A camera gap, unclear limb, missing landing or peak at the edge can leave a phase blank. These are projected side views. The <a href="https://pubmed.ncbi.nlm.nih.gov/28872386/">research on front-side mechanics</a> gives no single target for every runner.</p>
   <h3>Time estimates</h3><p>Time starts at first visible movement. Distances use the hip midpoint relative to its starting position. A single exponential speed curve fits the tracked motion and assumes a top-speed plateau. It omits reaction time and fatigue. Treat longer estimates as scenarios, especially from short clips. Validate against independent timing before drawing conclusions.</p>
 </dialog>
 <div id="arOverlay" hidden>
   <span aria-hidden="true">+</span>
   <div><p role="status"></p><button class="primary">Use measurement</button><button class="minor">Cancel</button></div>
 </div>
-<script type="module" src="app.mjs?v=6"></script>
+<script type="module" src="app.mjs?v=7"></script>
 </body></html>

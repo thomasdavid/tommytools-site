@@ -8,7 +8,7 @@ export function pointOnVideo(canvas,event) {
   return x>=0 && x<=canvas.width && y>=0 && y<=canvas.height ? {x,y}:null;
 }
 
-export function paint(canvas,{image,points,dir=1,show=true,mark,pin,landing,step,atTouchdown,fullSupport}){
+export function paint(canvas,{image,points,dir=1,show=true,mark,pin,landing,step,atTouchdown,fullSupport,atToe,atPeak}){
   const c=canvas.getContext('2d'), w=canvas.width, h=canvas.height;
   const zoom=canvas.getBoundingClientRect().width/(canvas.clientWidth||1)||1;
   const k=Math.max(.65,w/Math.max(470,Math.min(canvas.clientWidth||730,860)),h/670)/Math.sqrt(zoom);
@@ -47,10 +47,14 @@ export function paint(canvas,{image,points,dir=1,show=true,mark,pin,landing,step
     const hip={x:(p[23].x+p[24].x)/2,y:(p[23].y+p[24].y)/2};
     const shoulder={x:(p[11].x+p[12].x)/2,y:(p[11].y+p[12].y)/2};
     c.setLineDash([3*k,3*k]);line(hip,{x:hip.x,y:hip.y-Math.hypot(hip.x-shoulder.x,hip.y-shoulder.y)},'#fff',1.25);c.setLineDash([]);
-    if(!atTouchdown?.trunk&&!fullSupport)label(shoulder,'Trunk '+Math.round(angles.lean)+'°',-dir*27);
-    if(fullSupport){
-      const {leg,thigh}=fullSupport;
-      const a=p[24-leg],b=p[26-leg],down={x:a.x,y:a.y+Math.hypot(a.x-b.x,a.y-b.y)};
+    if(atToe&&atToe.swing!=null){
+      line(p[23],p[25],'#fff',1.8);line(p[24],p[26],'#fff',1.8);
+      label(shoulder,'Split '+Math.round(Math.abs(atToe.swing-atToe.angle))+'°',-dir*27);
+    }else if(!atTouchdown?.trunk&&!fullSupport&&!atPeak)label(shoulder,'Trunk '+Math.round(angles.lean)+'°',-dir*27);
+    if(atPeak||fullSupport){
+      const leg=atPeak?atPeak.leg:1-fullSupport.leg;
+      const thigh=atPeak?atPeak.values.frontThighDeg:fullSupport.thigh;
+      const a=p[23+leg],b=p[25+leg],down={x:a.x,y:a.y+Math.hypot(a.x-b.x,a.y-b.y)};
       c.setLineDash([3*k,3*k]);line(a,down,'#fff',1.25);c.setLineDash([]);
       line(a,b,'#fff',2);
       label(a,'Thigh '+Math.round(thigh)+'°',-dir*27);
@@ -66,7 +70,7 @@ export function paint(canvas,{image,points,dir=1,show=true,mark,pin,landing,step
     const foot=landing || (p[31].y>p[32].y?p[31]:p[32]);
     const shin=shinAngle({points:p},foot,dir);
     const ankle=Math.abs(foot.x-p[31].x)<Math.abs(foot.x-p[32].x)?27:28;
-    if(!atTouchdown?.shin&&shin!=null && visible(ankle)&&visible(ankle-2)){
+    if(!atPeak&&!atTouchdown?.shin&&shin!=null && visible(ankle)&&visible(ankle-2)){
       line(p[ankle],{x:p[ankle].x+dir*22*k,y:p[ankle].y},'#fff',1);
       label(p[ankle],'Shin '+Math.round(shin)+'°',dir*29);
     }

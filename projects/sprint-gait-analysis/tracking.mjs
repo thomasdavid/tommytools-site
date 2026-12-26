@@ -138,7 +138,7 @@ export class Scene {
     this.align=this.background.getContext('2d',{willReadFrequently:true});
     this.align.imageSmoothingQuality='high';
   }
-  read(image,t){
+  read(image,t,splitAtCut=false){
     this.ctx.drawImage(image,0,0,144,80);
     const d=this.ctx.getImageData(0,0,144,80).data;
     const gray=new Uint8Array(144*80);
@@ -157,8 +157,11 @@ export class Scene {
       const [x,w]=extent(xs,large),[y,h]=extent(ys,large);
       this.box={x:x*image.width,y:y*image.height,width:w*image.width,height:h*image.height};
     }
+    if(large>gray.length*.36 && diff/gray.length>19){
+      if(splitAtCut)return true;
+      this.cuts.push(t);
+    }
     if(!this.last || diff/gray.length>.52)this.changes.push(t);
-    if(large>gray.length*.36 && diff/gray.length>19) this.cuts.push(t);
     this.last=gray;
     this.align.drawImage(image,0,0,144,80);
     const rgb=this.align.getImageData(0,0,144,80).data;

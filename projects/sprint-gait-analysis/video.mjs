@@ -1,5 +1,5 @@
-import {Focus,Scene,MovingCrop} from './tracking.mjs?v=2';
-import {suggestRun} from './prescan.mjs';
+import {Focus,Scene,MovingCrop} from './tracking.mjs?v=5';
+import {suggestRun,sweepTimes,activityWindows,planChecks} from './prescan.mjs?v=5';
 // Files are decoded locally. Only the pinned decoder, model and WASM are downloaded.
 const MP='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304';
 const MODEL='https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
@@ -105,7 +105,7 @@ async function* getFrames(info,video,from,to,signal) {
       for await(const frame of sink.canvases(from+info.offset,to+info.offset)){
         signal.throwIfAborted();
         const t=frame.timestamp-info.offset;
-        if(t<from-.5/info.fps || t>=to)continue;
+        if(t<from-.000001 || t>=to-.000001)continue;
         yield {t,canvas:frame.canvas};delivered++;
       }
       if(delivered)return;
@@ -205,8 +205,8 @@ export async function contactSheet(video,info,times,frames,px) {
 }
 // Sample neighbouring frames so we can centre a small runner before asking
 // the pose detector. Never seek the visible player during background work.
-async function* previews(info,video,times,signal){
-  const k=Math.min(1,768/Math.max(info.width,info.height));
+async function* previews(info,video,times,signal,size=768){
+  const k=Math.min(1,size/Math.max(info.width,info.height));
   const width=Math.round(info.width*k),height=Math.round(info.height*k);
   if(info.can&&!info.override){
     const sink=new info.m.CanvasSink(info.track,{width,height,fit:'fill',poolSize:2});
@@ -236,23 +236,61 @@ async function* previews(info,video,times,signal){
   }finally{temp.removeAttribute('src');temp.load()}
 }
 
-export async function scanVideo(info,video,progress,signal,prepared){
-  const {duration,fps}=info;
-  const n=Math.min(info.can?56:30,Math.ceil(duration/.16)),interval=duration/n;
-  const times=[];
-  for(let i=0;i<n;i++){
-    const t=i*interval;
-    times.push(t,t+Math.min(interval*.75,Math.max(1.15/fps,.034)));
+async function scanMovement(info,video,progress,signal,native){
+  const times=sweepTimes(info.duration,info.fps,native);
+  const tile=document.createElement('canvas');
+  tile.width=192;tile.height=108;
+  const ctx=tile.getContext('2d',{alpha:false,willReadFrequently:true});
+  const changes=[];
+  let base,last;
+  for await(const {i,t,canvas} of previews(info,video,times,signal,224)){
+    if(t<=last)continue;
+    ctx.drawImage(canvas,0,0,tile.width,tile.height);
+    const d=ctx.getImageData(0,0,tile.width,tile.height).data;
+    if(base){
+      let n=0;
+      for(let j=0;j<d.length;j+=4){
+        if(Math.abs(d[j]-base[j]+2*(d[j+1]-base[j+1])+d[j+2]-base[j+2])>88)n++;
+      }
+      changes.push({from:last,to:t,level:n/(tile.width*tile.height)});
+    }
+    base=d;last=t;
+    progress(.35*(i+1)/times.length,'Looking for movement…');
+    if(i%12===0)await new Promise(resolve=>setTimeout(resolve,0));
   }
-  const scene=new Scene(),frames=[],model=await (prepared??createPose(signal,true));
-  if(!model)throw Error('Preview unavailable');
-  let crowd=0;
+  if(!changes.length)throw Error('No preview frames');
+  return activityWindows(changes,{duration:info.duration,native});
+}
+
+export async function scanVideo(info,video,progress,signal,prepared,factor=1){
+  const {duration,fps}=info,native=!info.can||!!info.override;
+  let model;
   try{
+    const windows=await scanMovement(info,video,progress,signal,native);
     signal.throwIfAborted();
+    if(!windows.length)return {still:true,runs:[]};
+    const {plan,times}=planChecks(windows,fps,native);
+    progress(.35,'Checking sprint starts and ends…');
+    model=await (prepared??createPose(signal,true));
+    if(!model)throw Error('Preview unavailable');
+    signal.throwIfAborted();
+    const makeShot=window=>({window,scene:new Scene(),frames:[]});
+    const checks=plan.map(w=>[makeShot(w)]);
+    let at=0;
     for await(const {i,t,canvas} of previews(info,video,times,signal)){
-      scene.read(canvas,t);
+      while(at+1<plan.length&&i>=plan[at+1].first)at++;
+      const shots=checks[at];
+      let shot=shots.at(-1);
+      // Motion outside the selected shot must not disable measurements on
+      // a fixed track. Start a fresh background reference after each edit.
+      if(shot.scene.read(canvas,t,true)){
+        shot.window={...shot.window,to:t};
+        shot=makeShot({...plan[at],from:t});
+        shots.push(shot);
+        shot.scene.read(canvas,t);
+      }
       if(i%2===0)continue;
-      const {width,height}=canvas,box=scene.box;
+      const {width,height}=canvas,box=shot.scene.box;
       const crop=box&&box.height>height*.16&&box.height<height*.57&&box.width<1.6*box.height&&box.width>.28*box.height
         ?new MovingCrop():null;
       const raw=model.detect(crop?crop.read(canvas,box):canvas).landmarks;
@@ -262,13 +300,19 @@ export async function scanVideo(info,video,progress,signal,prepared){
       const points=poses[0]??null;
       const multiple=poses.slice(1).some(p=>Math.hypot(p[23].x-p[11].x,p[23].y-p[11].y)>.045*height&&
         Math.hypot(p[23].x-points[23].x,p[23].y-points[23].y)>.07*height);
-      frames.push({t,width,height,points,multiple});
-      if(multiple)crowd++;
-      if(crowd>=2&&i>=9&&scene.result(i+1).pan)break;
-      progress((i+1)/times.length);
+      shot.frames.push({t,width,height,points,multiple});
+      progress(.35+.65*(i+1)/times.length,'Checking sprint starts and ends…');
       await new Promise(resolve=>setTimeout(resolve,0));
     }
-  }finally{model.close()}
-  return suggestRun(frames,{duration,fps,limit:frameLimit,interval,scene:scene.result(frames.length*2)});
+    const results=checks.flat().map(({window,scene,frames})=>suggestRun(frames,{window,duration,fps,
+      limit:frameLimit,interval:window.interval,scene:scene.result(frames.length*2),factor}));
+    const runs=results.flatMap(r=>r.runs||[]);
+    if(!runs.length)return results.find(r=>r.multiple)??results[0];
+    const best=runs.reduce((a,b)=>a.distance>=b.distance?a:b);
+    return {...best,index:runs.indexOf(best),runs,several:runs.length>1};
+  }finally{
+    if(model)model.close();
+    else prepared?.then(task=>task?.close());
+  }
 }
 

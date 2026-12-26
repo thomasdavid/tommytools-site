@@ -117,7 +117,7 @@ test('manual angle corrections override the pose only on the chosen landing',()=
   const second=calculate(run,null).rows;
   near(second[0].shinDeg,45);assert.deepEqual(first.slice(1),second.slice(1));
 });
-import {suggestRun} from '../projects/sprint-gait-analysis/prescan.mjs';
+import {suggestRun,sweepTimes,activityWindows,planChecks} from '../projects/sprint-gait-analysis/prescan.mjs';
 import {CameraMotion} from '../projects/sprint-gait-analysis/camera.mjs';
 import {phoneMotion,motionSummary,groundSample,stableRange,bodyGuide} from '../projects/sprint-gait-analysis/capture.mjs';
 
@@ -159,6 +159,87 @@ test('sparse scan declines to choose among athletes or trim a stationary subject
   assert.equal(suggestRun(still,scanOptions).from,undefined);
   const race=suggestRun(still.map(f=>({...f,multiple:true})),{...scanOptions,scene:{pan:true}});
   assert.equal(race.multiple,true);assert.equal(race.pan,true);assert.equal(race.kind,undefined);
+});
+test('thumbnail pass finds a late run beyond the initial frame limit and skips idle sections',()=>{
+  for(const native of [true,false]){
+    const duration=65,fps=60;
+    const times=sweepTimes(duration,fps,native);
+    assert(times.length<=(native?121:321));
+    assert(times[0]===0&&times.at(-1)>duration-1/fps);
+    const delta=times.slice(1).map((t,i)=>({from:times[i],to:t,level:t>49&&t<52?.025:.0002}));
+    const windows=activityWindows(delta,{duration,native});
+    assert.equal(windows.length,1);
+    const {plan,times:checks}=planChecks(windows,fps,native);
+    assert(plan[0].from<49&&plan[0].to>51.4);
+    assert(checks.every((t,i)=>t>47&&t<53&&(!i||t>checks[i-1])));
+    assert(checks.length<=2*(native?36:64));
+    assert.deepEqual(activityWindows(delta.map(x=>({...x,level:0})),{duration,native}),[]);
+  }
+});
+test('two motion bursts get disjoint checks and isolated flashes get none',()=>{
+  const changes=Array.from({length:200},(_,i)=>({from:i/10,to:(i+1)/10,
+    level:(i===1||i>=30&&i<50||i>=140&&i<160)?.027:.0003}));
+  const windows=activityWindows(changes,{duration:20});
+  assert.equal(windows.length,2);
+  const {plan,times}=planChecks(windows,30,false);
+  assert.equal(plan.length,2);
+  assert(times.every(t=>(t>2&&t<6)||(t>13&&t<17)));
+  assert(times.length<=128);
+  assert.equal(plan[1].first,plan[0].n*2);
+  assert.deepEqual(planChecks([],30,false).times,[]);
+});
+test('pose checks split out-and-back efforts, excluding waiting, walk-up and walk-off',()=>{
+  let x=600;
+  const frames=Array.from({length:131},(_,i)=>{
+    const v=i>30&&i<=47?670:i>80&&i<=101?-730:i<20||i>110?120:0;
+    x+=v*.1;
+    return body(x,i*.1);
+  });
+  const {runs}=suggestRun(frames,{...scanOptions,interval:.1,duration:13});
+  assert.equal(runs.length,2);
+  assert.equal(runs[0].dir,1);assert.equal(runs[1].dir,-1);
+  assert(runs[0].from>2&&runs[0].from<3&&runs[0].to>=4.7&&runs[0].to<5.2);
+  assert(runs[1].from>7&&runs[1].from<8&&runs[1].to>=10.1&&runs[1].to<10.7);
+  assert.equal(suggestRun(frames.slice(0,20),scanOptions).from,undefined);
+});
+test('two separate repetitions in the same direction are never replaced with the entire clip',()=>{
+  const frames=Array.from({length:80},(_,i)=>body(300+Math.min(15,Math.max(0,i-12))*66+
+    Math.min(16,Math.max(0,i-53))*72,i*.1));
+  const scan=suggestRun(frames,{...scanOptions,interval:.1,duration:8});
+  assert.equal(scan.runs.length,2);
+  assert(scan.runs[0].to<3.2&&scan.runs[1].from>4.5);
+  assert(scan.to-scan.from<2.5);
+});
+test('cut boundaries, slow motion and tracking budget constrain the selected timestamps',()=>{
+  const frames=Array.from({length:35},(_,i)=>body(200+i*70,42+i*.15));
+  const scan=suggestRun(frames,{...scanOptions,duration:60,scene:{cuts:[41.92,47.16]},fps:240});
+  near(scan.from,41.92);near(scan.to-scan.from,780/240);
+  assert(scan.limited&&scan.preview>=scan.from&&scan.preview<=scan.to);
+  const slow=frames.map((x,i)=>({...x,t:10+i*.6}));
+  const found=suggestRun(slow,{...scanOptions,duration:35,interval:.6,factor:4});
+  assert(found.from<10&&found.to>30.4&&found.to<=35);
+});
+test('a following camera requires leg movement, and the scan never assigns an athlete',()=>{
+  const frames=Array.from({length:60},(_,i)=>{
+    const f=body(500,i*.1);
+    f.multiple=true;
+    if(i>15&&i<42){
+      f.points[27]={x:500+(i%2?70:20),y:155,v:1};
+      f.points[28]={x:500,y:192,v:1};
+    }
+    return f;
+  });
+  const scan=suggestRun(frames,{...scanOptions,duration:6,interval:.1,scene:{camera:'broadcast',pan:true}});
+  assert(scan.from>.5&&scan.from<1.6&&scan.to>4.1&&scan.to<5.25);
+  assert(scan.tentative&&scan.multiple&&scan.pan);
+  assert.equal(scan.kind,undefined);assert.equal(scan.dir,undefined);
+});
+test('a brief pose dropout does not cut off the first or last part of the effort',()=>{
+  const frames=Array.from({length:17},(_,i)=>i>=6&&i<9?{t:20+i*.1,points:null}:body(200+75*i,20+i*.1));
+  const scan=suggestRun(frames,{...scanOptions,interval:.1,duration:30,
+    window:{start:19.8,end:21.85,from:19.3,to:22.05}});
+  assert.equal(scan.runs.length,1);
+  assert(scan.from<=19.8&&scan.to>=21.85&&scan.from>=19.3&&scan.to<=22.05);
 });
 test('camera classification separates translation from sustained pan and cuts',()=>{
   const initial=new Uint8Array(144*80);

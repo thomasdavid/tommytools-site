@@ -14,7 +14,13 @@
 #autoScan{margin:15px 0 8px;padding:4px 0 6px;border-top:1px solid var(--stroke)}
 #autoScan strong{font-size:15px}#autoScan .line{gap:4px}#autoNote,#scanAction{font-size:13px}
 #autoProgress{width:100%;height:4px;margin-top:8px;display:block}
-#scanBand{height:3px;position:absolute;bottom:-4px;background:var(--paint);pointer-events:none}
+#scanBand{height:4px;position:absolute;bottom:-4px;background:var(--paint);pointer-events:none;border-radius:2px}
+#windowTools{border-left:3px solid var(--paint);padding:0 10px 8px 12px;margin:3px 0 7px;background:#f3f6f5}
+#windowTools strong{font-size:16px;letter-spacing:-.02em}
+#frameEstimate{font-size:13px;color:var(--muted)}
+#runPick{font-size:14px;min-height:36px;margin:3px 0 6px}
+#previewRun{font-size:13px;gap:4px}#previewRun svg{width:15px;height:15px}
+#confirmWindow,#expandWindow{font-size:13px}
 #autoScan .link{min-height:34px}#options #more{margin-top:11px}
 #devicePanel{margin:14px 0;border-top:1px solid var(--stroke);padding-top:10px}
 #devicePanel p{margin:5px 0;font-size:13px;overflow-wrap:anywhere}#devicePanel h3{font-size:15px}

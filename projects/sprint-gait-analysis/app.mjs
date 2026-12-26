@@ -1,5 +1,5 @@
 import {clamp,nearest,poseAngles} from './analysis.mjs?v=2';
-import {frameLimit,readClip,scanVideo,analyseClip,contactSheet,seek,createPose,waitVideo} from './video.mjs?v=3';
+import {frameLimit,readClip,scanVideo,analyseClip,contactSheet,seek,createPose,waitVideo} from './video.mjs?v=5';
 import {cameras} from './camera.mjs';
 import {cameraSettings,cameraLabel,phoneMotion,motionSummary,levelLabel,bodyGuide,rangeLabel,measureLane} from './capture.mjs';
 import {prepare,calculate,types,measuredAngle} from './report.mjs?v=4';
@@ -19,7 +19,7 @@ let action=null, mark=null, pending=null, live=null, history=[],selected=null;
 let generation=0,review=null,zoom=1,centre=null;
 let analysisKey=null,reviewTimer=null;
 const analysisCache=new Map();
-let reading=null,finder=null;
+let reading=null,finder=null,previewTo=null;
 let lane=null;
 function magnify(point){
   if(zoom===1){
@@ -110,6 +110,10 @@ function stepBy(sign){
   setTime(t+sign/(clip.unknown?num('fps')||30:clip.fps));
 }
 function updatePlay(){
+  if(video.paused)previewTo=null;
+  const previewing=previewTo!=null;
+  $('previewRun').querySelector('use').setAttribute('href',previewing?'#pauseIcon':'#playIcon');
+  say('previewLabel',previewing?'Pause':'Preview');
   $('play').querySelector('use').setAttribute('href',video.paused?'#playIcon':'#pauseIcon');
   $('play').setAttribute('aria-label',video.paused?'Play':'Pause');
 }
@@ -124,6 +128,9 @@ function togglePlay(){
 video.onpause=updatePlay;video.onplay=updatePlay;
 function videoFrame(t){
   if(live||pending||!clip||video.paused)return;
+  if(previewTo!=null&&!video.seeking&&t>=previewTo){
+    setTime(previewTo-.5/clip.fps);return;
+  }
   if(run&&t>run.to){setTime(run.to-.5/run.fileHz);return}
   refresh(t);
 }
@@ -136,6 +143,14 @@ if(video.requestVideoFrameCallback){
 video.addEventListener('seeked',()=>refresh());
 video.addEventListener('ended',()=>refresh());
 on('prev',()=>stepBy(-1));on('next',()=>stepBy(1));on('play',togglePlay);
+on('previewRun',()=>{
+  if(!clip||finder||pending||run)return;
+  if(previewTo!=null&&!video.paused){video.pause();return}
+  stopAction();setTime(num('from'));
+  previewTo=Math.min(num('to'),clip.duration);
+  goViewer();
+  video.play().catch(()=>{previewTo=null;updatePlay();note('Preview unavailable. Use the timeline to review the selection.')});
+});
 $('seek').oninput=()=>setTime(num('seek'));
 $('playback').onchange=()=>video.playbackRate=num('playback');
 $('bones').onchange=()=>refresh();
@@ -184,12 +199,12 @@ async function openFile(file,capture=null){
     }
     canvas.width=clip.width;canvas.height=clip.height;
     $('seek').max=clip.duration;
-    $('from').value='0';$('to').value=Math.min(clip.duration,Math.floor(frameLimit/clip.fps*1000)/1000).toFixed(3);
+    setWindow(0,clip.duration);
     $('from').max=$('to').max=clip.duration;
     $('fps').value=+clip.fps.toFixed(2);show('fpsField',clip.unknown);
     say('clipName',file.name+' · '+fmt(clip.duration,2,' s')+' · '+(clip.unknown?'Check file fps':fmt(clip.fps,1,' fps')));
     clip.broadcast=/screen.?record|broadcast/i.test(file.name);
-    mode('setup');updateSetup();refresh(0);goViewer();
+    mode('setup');updateSetup();refresh(0);updatePlay();goViewer();
     note(clip.unknown?'Check the frame rate before analysing.':'');
     scanning=true;
     await findRun(job,prepared);
@@ -200,25 +215,34 @@ function setScanning(active){
   show('autoProgress',active);
   for(const id of ['scan','manual','choose'])$(id).disabled=active;
   $('more').inert=active;
+  if(active){
+    for(const id of ['windowTools','confirmWindow','runPick','scanBand'])show(id,false);
+  }
 }
 function setWindow(a,b){
   $('from').value=a.toFixed(3);
   $('to').value=Math.min(b,a+frameLimit/clip.fps).toFixed(3);
 }
+const rangeText=(a,b)=>fmt(a)+' – '+fmt(b)+' s';
+function selectRun(index){
+  const found=clip.runs[index];
+  stopAction();
+  clip.finding=found;clip.needsTrim=false;clip.edited=false;
+  $('runPick').value=index;
+  setWindow(found.from,found.to);
+  updateSetup();
+  setTime(found.preview);
+}
+$('runPick').onchange=()=>selectRun(num('runPick'));
 function finishScan(found,message){
   finder=null;setScanning(false);
-  clip.finding=found;
-  const trimmed=found?.from!=null;
-  if(trimmed)setWindow(found.from,found.to);
-  const camera=clip.broadcast?'broadcast':found?.camera;
-  const tag=found?.multiple?'Multiple athletes':found?.kind?types[found.kind]+(found.kind==='fly'?' sprint':' start'):'Auto-detect';
-  say('autoTitle',tag);
-  const parts=[message,cameras[camera],found?.dir?(found.dir>0?'Left to right':'Right to left'):null,
-    found?.several?'Check the selected section':null,clip.converted?'HEVC converted locally':null];
-  if(!trimmed&&num('to')<clip.duration-.01)parts.push('Showing the first '+fmt(num('to'),1,' s'));
-  if(camera==='broadcast')parts.push('Angles and timing only');
-  say('autoNote',parts.filter(Boolean).join(' · '));
-  say('scanAction',trimmed?'Reset trim':'Scan again');
+  clip.runs=found?.runs||[];
+  $('runPick').replaceChildren(...clip.runs.map((r,i)=>new Option('Run '+(i+1)+' of '+clip.runs.length+' · '+rangeText(r.from,r.to),i)));
+  if(clip.runs.length){
+    selectRun(found.index);return;
+  }
+  clip.finding=found;clip.needsTrim=true;clip.edited=false;
+  clip.reason=message||(found?.still?'No sustained movement found.':'No clear sprint found.');
   updateSetup();
   if(found?.preview!=null)setTime(found.preview);
 }
@@ -227,39 +251,73 @@ async function findRun(job=new AbortController(),prepared=null){
   video.pause();stopAction();
   finder=job;
   setScanning(true);
-  say('autoTitle','Looking for a sprint…');say('scanAction','Skip');
-  say('autoNote','Checking movement and camera on this device');
+  say('autoTitle','Looking for movement…');say('scanAction','Skip');
+  say('autoNote','Sampling the recording on this device');
   $('autoProgress').removeAttribute('value');
-  const timer=setTimeout(()=>{if(finder===job){job.abort();finishScan(null,'Quick scan timed out. Check the trim.')}},15000);
+  const timer=setTimeout(()=>{if(finder===job){job.abort();finishScan(null,'Scan timed out.')}},30000);
   try{
-    const found=await scanVideo(clip,video,f=>{if(job===finder)$('autoProgress').value=f},job.signal,prepared);
-    if(job===finder)finishScan(found,!found.kind&&!found.multiple?'Check the trim before analysis':null);
+    const found=await scanVideo(clip,video,(f,label)=>{
+      if(job!==finder)return;
+      $('autoProgress').value=f;
+      if($('autoTitle').textContent!==label)say('autoTitle',label);
+    },job.signal,prepared,num('factor'));
+    if(job===finder)finishScan(found);
   }catch{
-    if(job===finder)finishScan(null,'Preview unavailable. Analyse the clip or adjust the trim.');
+    if(job===finder)finishScan(null,'Preview unavailable.');
   }finally{clearTimeout(timer)}
 }
 on('scanAction',()=>{
-  if(finder){finder.abort();finishScan(null,'Scan skipped');return}
-  if(clip.finding?.from!=null){
-    setWindow(0,clip.duration);
-    finishScan({...clip.finding,from:null,to:null},'Trim reset');
-  }else findRun();
+  if(finder){finder.abort();finishScan(null,'Scan skipped.');return}
+  if(clip.edited&&clip.runs?.length){selectRun(num('runPick'));return}
+  if(!clip.runs?.length){findRun();return}
+  $('more').open=true;$('from').focus();
 });
 function updateSetup(){
   show('clearScale',!!reference);show('clearTarget',pins.length>0);
   show('scanAction',!pins.length);
-  const a=num('from'),b=num('to');
-  show('scanBand',a>.01||b<clip.duration-.01);
+  const a=num('from'),b=Math.min(clip.duration,num('to'));
+  const fps=clip.unknown?num('fps'):clip.fps;
+  const valid=a>=0&&b-a>=.18;
+  const full=a<.001&&b>=clip.duration-.001;
+  const found=clip.finding,choices=clip.runs?.length||0;
+  const camera=clip.broadcast?'broadcast':found?.camera;
+  const tag=clip.edited?'Selected section':clip.needsTrim?'Choose a section':
+    found?.multiple?'Multiple athletes':found?.kind?types[found.kind]+(found.kind==='fly'?' sprint':' start'):'Possible sprint';
+  say('autoTitle',tag);
+  const parts=[clip.needsTrim?clip.reason+' Adjust the times or confirm the section below.':null,
+    found?.tentative?'Check the preview and playback speed':null,
+    cameras[camera],!clip.edited&&found?.dir?(found.dir>0?'Left to right':'Right to left'):null,
+    !clip.edited&&found?.limited?'Limited to '+frameLimit+' frames':null,clip.converted?'HEVC converted locally':null];
+  if(camera==='broadcast')parts.push('Angles and timing only');
+  say('autoNote',parts.filter(Boolean).join(' · '));
+  say('scanAction',!choices?'Scan again':clip.edited?'Restore trim':'Adjust');
+  show('runPick',choices>1&&!pins.length);
+  show('windowTools',valid);
+  say('windowTime',rangeText(a,b));
+  const n=Math.round((b-a)*fps),total=Math.max(n,Math.round(clip.duration*fps));
+  const skipped=Math.min(99,Math.round(100*(1-n/total)));
+  say('frameEstimate',skipped>0?'Track ≈'+n+' of '+total.toLocaleString('en-IE')+' frames · '+skipped+'% skipped':'Track about '+n+' frames');
+  show('confirmWindow',!!clip.needsTrim&&valid);
+  say('confirmWindow',full?'Use full clip':'Use '+rangeText(a,b));
+  show('expandWindow',!full&&!pins.length&&clip.duration*fps<=frameLimit);
+  $('scan').disabled=!!(finder||clip.needsTrim);
+  show('scanBand',valid&&!full);
   $('scanBand').style.left=100*a/clip.duration+'%';
   $('scanBand').style.width=100*Math.max(0,b-a)/clip.duration+'%';
   say('choose',pins.length?'Re-select at this frame':'Select athlete');
-  say('targetNote',pins.length?pins.length+' selection'+(pins.length>1?'s':'')+' · '+pins.map(p=>fmt(p.t,2,' s')).join(', ')+'. Add a selection if the track drifts.':clip.finding?.multiple?'Pause just before the start and select your runner.':'Optional for a single runner.');
+  say('targetNote',pins.length?pins.length+' selection'+(pins.length>1?'s':'')+' · '+pins.map(p=>fmt(p.t,2,' s')).join(', ')+'. Add a selection if the track drifts.':found?.multiple?'Pause just before the start and select your runner.':'Optional for a single runner.');
   say('scaleNote',reference?'Standing height marked at '+fmt(reference.t,2,' s')+' · '+fmt(reference.px,0,' px')+'.':'Automatic scale uses body proportions. For a better reference, pause on the athlete standing upright at the same distance.');
-  say('timingLabel','Adjust analysis · '+fmt(a)+' – '+fmt(b)+' s');
 }
-for(const id of ['from','to'])$(id).onchange=updateSetup;
-on('setIn',()=>{$('from').value=video.currentTime.toFixed(3);updateSetup()});
-on('setOut',()=>{$('to').value=video.currentTime.toFixed(3);updateSetup()});
+function changeWindow(){
+  video.pause();clip.edited=true;clip.needsTrim=false;updateSetup();
+}
+for(const id of ['from','to'])$(id).onchange=changeWindow;
+on('confirmWindow',changeWindow);
+on('expandWindow',()=>{setWindow(0,clip.duration);changeWindow()});
+on('setIn',()=>{$('from').value=video.currentTime.toFixed(3);changeWindow()});
+on('setOut',()=>{$('to').value=video.currentTime.toFixed(3);changeWindow()});
+$('factor').onchange=()=>{if(!clip.edited&&!pins.length)findRun()};
+$('fps').onchange=()=>{if(!finder)updateSetup()};
 on('clearScale',()=>{reference=null;updateSetup()});
 on('clearTarget',()=>{pins=[];updateSetup();refresh()});
 function startAction(text,fn){
@@ -293,14 +351,18 @@ on('choose',()=>twoPoints('Tap the centre of your athlete’s hips.','Tap the tr
   pins=pins.filter(o=>Math.abs(o.t-t)>.5/clip.fps);
   pins.push({...a,size:2.08*(b.y-a.y),floor:b.y});pins.sort((u,v)=>u.t-v.t);
   $('from').value=pins[0].t.toFixed(3);
-  if(num('to')<=t+.25 ||num('to')>=frameLimit/clip.fps-.01)$('to').value=Math.min(clip.duration,pins[0].t+(frameLimit-1)/clip.fps).toFixed(3);
-  note('Tracking starts at the first selection. Set the end before any camera cut.');
+  if(num('to')<=t ||num('to')-pins[0].t>frameLimit/clip.fps)$('to').value=Math.min(clip.duration,pins[0].t+(frameLimit-1)/clip.fps).toFixed(3);
+  changeWindow();
+  note('Tracking starts at the first selection. Check the end before any camera cut.');
 }));
 
 async function analyse(manual){
-  if(!clip||pending||finder||!$('height').reportValidity())return;
+  if(!clip||pending||finder||(!manual&&clip.needsTrim)||!$('height').reportValidity())return;
   stopAction();
-  const from=num('from'),to=Math.min(clip.duration,num('to')),fps=clip.unknown?num('fps'):clip.fps;
+  // Keep the source timestamps when the suggested window is unchanged.
+  // Rounding an edit boundary to milliseconds can include a frame after a cut.
+  const auto=!clip.edited&&clip.finding?.from!=null?clip.finding:null;
+  const from=auto?.from??num('from'),to=auto?.to??Math.min(clip.duration,num('to')),fps=clip.unknown?num('fps'):clip.fps;
   if(fps<10||fps>1000||from<0||to-from<.18||(!manual&&(to-from)*fps>frameLimit+1)){
     $('more').open=true;note('Check the frame rate and choose between 0.18 and '+fmt(frameLimit/fps,2)+' file seconds for automatic tracking.');return;
   }

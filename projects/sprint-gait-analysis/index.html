@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#122531">
   <title>Sprint Gait Analysis — Tommy Tools</title>
   <link rel="icon" href="/611e7a94-79a0-4794-a9b9-d9aaa719858f.png">
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=5">
   <link rel="preload" href="../are-they-still-alive/fonts/anton.woff2" as="font" type="font/woff2" crossorigin>
 </head>
 <body>
@@ -83,13 +83,22 @@
           <div id="options">
             <div id="autoScan">
               <div class="line"><strong id="autoTitle" aria-live="polite">Scanning video…</strong><button class="link" id="scanAction">Skip</button></div>
+              <select id="runPick" aria-label="Detected sprints" hidden></select>
+              <div id="windowTools" hidden>
+                <div class="line">
+                  <strong id="windowTime"></strong>
+                  <button class="link" id="previewRun"><svg><use href="#playIcon"/></svg><span id="previewLabel">Preview</span></button>
+                </div>
+                <div id="frameEstimate"></div>
+              </div>
               <div id="autoNote" class="muted"></div>
+              <button id="confirmWindow" class="link" hidden>Use this section</button>
               <progress id="autoProgress" max="1" aria-label="Scanning for a sprint"></progress>
             </div>
             <div id="targetTools"><button id="choose" class="minor">Select athlete</button><button id="clearTarget" class="link" hidden>Clear selection</button></div>
             <div class="muted" id="targetNote">Multiple runners? Pause just before the start and select one.</div>
             <div id="fpsField" hidden><label for="fps">Frames per file second</label><input id="fps" type="number" value="30" min="10" max="480"></div>
-            <details id="more"><summary id="timingLabel">Adjust analysis</summary>
+            <details id="more"><summary id="timingLabel">Timing, camera and scale</summary>
               <div class="row">
                 <div><label for="mode">Run type</label><select id="mode"><option value="auto">Auto-detect</option><option value="blocks">Blocks</option><option value="three">3-point</option><option value="standing">Standing</option><option value="fly">Flying</option></select></div>
                 <div><label for="factor">File plays at</label><select id="factor"><option value="1">Real time</option><option value="2">½ speed</option><option value="4">¼ speed</option><option value="8">⅛ speed</option></select></div>
@@ -100,6 +109,7 @@
                 <div><label for="from">From (s)</label><input type="number" id="from" min="0" step=".001" value="0"><button class="link" id="setIn">Start here</button></div>
                 <div><label for="to">To (s)</label><input type="number" id="to" min="0" step=".001"><button id="setOut" class="link">End here</button></div>
               </div>
+              <button class="link" id="expandWindow">Use full clip</button>
               <p id="scaleNote">Automatic scale uses body proportions. For a better reference, pause on the athlete standing upright at the same distance.</p>
               <div class="line"><button class="link" id="calibrate">Mark standing height</button><button class="link" id="clearScale" hidden>Clear</button></div>
             </details>
@@ -180,15 +190,16 @@
 <dialog id="guide"><form method="dialog"><button aria-label="Close">×</button></form>
   <h2>Filming guide</h2>
   <h3>Keep the camera still</h3><p>Use a tripod near hip height, perpendicular to a straight, level running path. Use the normal lens. Avoid digital zoom, panning and ultra-wide distortion. Keep both feet visible throughout. For a race, select the athlete at the start of the section. Add another selection at a later frame to recover a lost track. Use broadcast mode for moving cameras or oblique views. Trim to a single shot.</p>
-  <h3>Set the scale</h3><p>Enter standing height in centimetres. For the best scale, include a moment standing tall on the running path before the rep. Pause there and mark the crown and ground in Adjust analysis. You can trim out that moment after marking it.</p>
+  <h3>Set the scale</h3><p>Enter standing height in centimetres. For the best scale, include a moment standing tall on the running path before the rep. Pause there and mark the crown and ground under Timing, camera and scale. The reference can be outside the selected run.</p>
   <h3>Record on this phone</h3><p>Allow camera access. Motion access is optional and helps check the phone angle and steadiness. The dotted line follows the lowest visible shoe. A level phone and a standing pose can give a rough camera height. On supported AR devices, measure the lane at the runner’s feet before recording. Keep the phone in place. These checks guide setup. Athlete height still sets the distance scale.</p>
   <h3>Choose a clip</h3><p>For acceleration, include at least half a second motionless before the start and as many steps as possible. In a grouped start, tap the hips then the ground underneath the shoes. For an upright athlete, choose Standing or Flying before analysis. For a flying run, aim for four to eight clear foot contacts. In good daylight, use 120 or 240 fps, with a fast shutter.</p>
   <h3>Check playback speed</h3><p>Use the original file. Keep Real time for a normal-speed file, even one recorded at 240 fps. If a 240 fps clip was exported at 30 fps with all frames preserved, choose ⅛ speed. Trim to a constant-speed section. Review playback controls do not change the calculation.</p>
 </dialog>
 <dialog id="method"><form method="dialog"><button aria-label="Close">×</button></form>
-  <h2>How it works</h2><p>A quick on-device AI scan looks for sustained movement and suggests a section to analyse. MediaPipe tracks body landmarks. Mediabunny reads frame timestamps. If the browser needs help playing a short HEVC video, FFmpeg converts a temporary copy locally. These tools download from jsDelivr and Google.</p>
+  <h2>How it works</h2><p>The device samples small previews across the recording, then checks likely sprints with MediaPipe. The highlight includes a short margin for the set position and last step. If several runs appear, choose one and preview it. Only the selected section gets frame-by-frame tracking. The end marks the visible effort and may differ from a finish line.</p>
+  <p>Mediabunny reads frame timestamps. If the browser needs help playing a short HEVC video, FFmpeg converts a temporary copy locally. These tools download from jsDelivr and Google.</p>
   <h3>AI analysis</h3><p>Automatic analysis sends your height, measurements, start type and recording quality indicators to OpenAI through Tommy Tools when the results are ready and after corrections. Turn it off before analysis to keep those data on this device. The video and filename stay local. Only the optional visual check sends cropped frames.</p>
-  <h3>Camera and timing</h3><p>The scan estimates camera motion from the background. Fixed shots use the original positions. For small handheld movements, the tool aligns positions to the first frame while the overlay follows the original video. Zooms, cuts, sustained pans and unreliable alignment can prevent distance measurements. Check the suggested camera and run type under Adjust analysis. Timing assumes normal playback unless you choose a slow-motion factor.</p>
+  <h3>Camera and timing</h3><p>The scan estimates camera motion from the background. Fixed shots use the original positions. For small handheld movements, the tool aligns positions to the first frame while the overlay follows the original video. Zooms, cuts, sustained pans and unreliable alignment can prevent distance measurements. Check the suggested camera and run type under Timing, camera and scale. Timing assumes normal playback unless you choose a slow-motion factor.</p>
   <h3>Height and distance</h3><p>Automatic scale estimates standing height in pixels across frames using ear, shoulder, hip, knee and ankle distances, with 11% allowed for the crown and feet. This is an experimental proportion. A standing reference overrides it. Both methods assume constant depth and a level, side-on camera. A 3% scale error changes estimated distances and speeds by 3%.</p>
   <h3>Steps and strides</h3><p>Low, nearly stationary shoe positions suggest contacts. Review the first and last visible contact frames. To correct an angle, choose a step and mark the ankle and knee, or hips and shoulders, on that frame. A step runs between consecutive opposite-foot landings. A stride covers two steps. Average speed equals total valid step distance divided by total valid step time. Gaps and implausible intervals are excluded. The initial push is separate. In broadcast mode, mark landings by hand for cadence. Automatic contact detection assumes a fixed camera.</p>
   <h3>Angles and acceleration</h3><p>All angles are two-dimensional. Projection estimates the direction of hip travel around push-off, or early movement if push-off is unclear. Push angle uses ankle to hip. Both use the forward horizontal. A local fit over roughly 0.22 s smooths hip velocity, then a 0.31 s window estimates acceleration. Position errors are amplified by differentiation.</p>
@@ -198,5 +209,5 @@
   <span aria-hidden="true">+</span>
   <div><p role="status"></p><button class="primary">Use measurement</button><button class="minor">Cancel</button></div>
 </div>
-<script type="module" src="app.mjs?v=4"></script>
+<script type="module" src="app.mjs?v=5"></script>
 </body></html>

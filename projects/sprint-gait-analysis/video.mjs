@@ -1,4 +1,5 @@
-import {Focus,Scene} from './tracking.mjs';
+import {Focus,Scene,MovingCrop} from './tracking.mjs?v=2';
+import {suggestRun} from './prescan.mjs';
 // Files are decoded locally. Only the pinned decoder, model and WASM are downloaded.
 const MP='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304';
 const MODEL='https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
@@ -20,9 +21,28 @@ export async function seek(v,t) {
   v.currentTime=Math.max(0,Math.min(v.duration-.00001,t));
   await waiting;
 }
-export async function readClip(file,video) {
-  const ready=waitVideo(video,'loadeddata',24000);
-  video.src=URL.createObjectURL(file);
+function convertHevc(file,notify,signal){
+  return new Promise((resolve,reject)=>{
+    const worker=new Worker(new URL('./decode.mjs',import.meta.url),{type:'module'});
+    const stop=()=>{clearTimeout(timer);worker.terminate();signal?.removeEventListener('abort',cancel)};
+    const cancel=()=>{stop();reject(signal.reason)};
+    const fail=()=>{stop();reject(Error('Could not convert HEVC here. Open the original in Safari or export an H.264 MP4.'))};
+    const timer=setTimeout(fail,150000);
+    signal?.addEventListener('abort',cancel,{once:true});
+    worker.onerror=fail;
+    worker.onmessage=({data})=>{
+      if(data.error)return fail();
+      if(data.bytes){stop();resolve(new Blob([data.bytes],{type:'video/mp4'}));return}
+      notify('Converting HEVC on this device… '+Math.round(data.progress*100)+'%');
+    };
+    notify('Loading the HEVC converter for this browser (32 MB)…');
+    worker.postMessage(file);
+  });
+}
+export async function readClip(file,video,notify=()=>{},signal,converted=false) {
+  const ready=waitVideo(video,'loadeddata',24000).catch(e=>e);
+  const src=URL.createObjectURL(file);
+  video.src=src;
   video.load();
   let input;
   const meta=import(BUNNY).then(async m=>{
@@ -35,13 +55,39 @@ export async function readClip(file,video) {
     try{can=await track.canDecode()}catch{}
     return {input,m,track,offset,fps,can};
   }).catch(()=>{input?.dispose();return {}});
-  await ready;
+  const error=await ready;
   const info=await meta;
-  if(!Number.isFinite(video.duration)&&info.track) {
-    await seek(video,Math.max(0,(await info.track.computeDuration())-.05));
-    await seek(video,0);
+  try{
+    signal?.throwIfAborted();
+    // Audio-only playback can still fire loadeddata on phones and desktops.
+    if(error||!video.videoWidth){
+      if(!converted && await info.track?.getCodec()==='hevc'){
+        const duration=await info.track.computeDuration();
+        if(file.size>96*1024*1024||duration>35||duration*info.fps>1800)
+          throw Error('This browser needs a shorter HEVC clip. Trim around the sprint or export an H.264 MP4.');
+        signal?.throwIfAborted();
+        const copy=await convertHevc(file,notify,signal);
+        signal?.throwIfAborted();
+        const decoded=await readClip(copy,video,notify,signal,true);
+        if(Math.abs(decoded.duration-duration)>.6/info.fps || Math.abs(decoded.fps-info.fps)>.01*info.fps){
+          decoded.input?.dispose();
+          throw Error('Could not preserve the frame timing. Try the original video in Safari.');
+        }
+        return decoded;
+      }
+      throw error||Error('This browser could only read audio. Try the original video in Safari or an H.264 MP4.');
+    }
+    if(!Number.isFinite(video.duration)&&info.track) {
+      await seek(video,Math.max(0,(await info.track.computeDuration())-.05));
+      await seek(video,0);
+    }
+    if(!Number.isFinite(video.duration))throw Error('This video has no readable duration. Export a short MP4 and try again.');
+  }finally{
+    if(error||!video.videoWidth||!Number.isFinite(video.duration)||video.getAttribute('src')!==src||signal?.aborted){
+      info.input?.dispose();URL.revokeObjectURL(src);
+    }
   }
-  if(!Number.isFinite(video.duration)||!video.videoWidth) throw Error('This video has no readable duration. Export a short MP4 and try again.');
+  info.converted=converted;
   info.unknown=!(info.fps>5 && info.fps<1001);
   if(info.unknown)info.fps=30;
   info.duration=video.duration;
@@ -98,7 +144,7 @@ export async function analyseClip(info,video,from,to,progress,signal){
   try {
     const focus=info.pins?.length?new Focus(info.pins,info.fps):null, scene=new Scene();
     task=await createPose(signal,!!focus);
-    let prev=-1;
+    let prev=-1,crop=null,seen=false;
     for await(const {t,canvas} of getFrames(info,video,from,to,signal)){
       signal.throwIfAborted();
       if(frames.length>=frameLimit+5)throw Error('Too many frames. Select a shorter section and retry.');
@@ -109,10 +155,15 @@ export async function analyseClip(info,video,from,to,progress,signal){
         const {image}=focus.crop(canvas,t);
         points=focus.choose(task.detect(image).landmarks,t);
       }else{
-        const r=task.detectForVideo(canvas,stamp);
-        points=r.landmarks[0]?.map(p=>({x:p.x*canvas.width,y:p.y*canvas.height,v:p.visibility}))??null;
+        const box=scene.box;
+        if(!seen&&!crop&&box&&box.height>canvas.height*.2&&box.height<canvas.height*.53&&
+           box.width>box.height*(Math.abs(scene.shift.x)>canvas.width*.003?.45:.52)&&box.width<box.height*1.6&&
+           Math.min(box.x,canvas.width-box.x)<box.height*.8)crop=new MovingCrop();
+        const raw=task.detectForVideo(crop?crop.read(canvas,box,t):canvas,stamp).landmarks[0];
+        points=crop?crop.points(raw,t):raw?.map(p=>({x:p.x*canvas.width,y:p.y*canvas.height,v:p.visibility}))??null;
+        if(points)seen=true;
       }
-      frames.push({t,points,width:canvas.width,height:canvas.height});
+      frames.push({t,points,shift:scene.shift,width:canvas.width,height:canvas.height});
       if(frames.length%4===0||frames.length===1){
         progress((t-from)/(to-from),frames.length,canvas,points);
         await new Promise(resolve=>setTimeout(resolve,0));
@@ -143,3 +194,70 @@ export async function contactSheet(video,info,times,frames,px) {
     return canvas.toDataURL('image/jpeg',.78);
   }finally{await seek(video,start)}
 }
+// Sample neighbouring frames so we can centre a small runner before asking
+// the pose detector. Never seek the visible player during background work.
+async function* previews(info,video,times,signal){
+  const k=Math.min(1,768/Math.max(info.width,info.height));
+  const width=Math.round(info.width*k),height=Math.round(info.height*k);
+  if(info.can&&!info.override){
+    const sink=new info.m.CanvasSink(info.track,{width,height,fit:'fill',poolSize:2});
+    const requests=times.map(t=>t+info.offset);
+    let i=0;
+    for await(const frame of sink.canvasesAtTimestamps(requests)){
+      signal.throwIfAborted();
+      if(frame)yield {i,t:frame.timestamp-info.offset,canvas:frame.canvas};
+      i++;
+    }
+    return;
+  }
+  const temp=document.createElement('video'),canvas=document.createElement('canvas');
+  canvas.width=width;canvas.height=height;
+  const ctx=canvas.getContext('2d',{alpha:false});
+  temp.preload='auto';temp.muted=true;temp.playsInline=true;
+  const ready=waitVideo(temp,'loadeddata');
+  temp.src=video.src;
+  try{
+    await ready;
+    for(const [i,t] of times.entries()){
+      signal.throwIfAborted();
+      await seek(temp,t);
+      ctx.drawImage(temp,0,0,width,height);
+      yield {i,t,canvas};
+    }
+  }finally{temp.removeAttribute('src');temp.load()}
+}
+
+export async function scanVideo(info,video,progress,signal){
+  const {duration,fps}=info;
+  const n=Math.min(info.can?56:30,Math.ceil(duration/.16)),interval=duration/n;
+  const times=[];
+  for(let i=0;i<n;i++){
+    const t=i*interval;
+    times.push(t,t+Math.min(interval*.75,Math.max(1.15/fps,.034)));
+  }
+  const scene=new Scene(),frames=[],model=await createPose(signal,true);
+  let crowd=0;
+  try{
+    for await(const {i,t,canvas} of previews(info,video,times,signal)){
+      scene.read(canvas,t);
+      if(i%2===0)continue;
+      const {width,height}=canvas,box=scene.box;
+      const crop=box&&box.height>height*.16&&box.height<height*.57&&box.width<1.6*box.height&&box.width>.28*box.height
+        ?new MovingCrop():null;
+      const raw=model.detect(crop?crop.read(canvas,box):canvas).landmarks;
+      const poses=raw.map(p=>crop?crop.points(p):p.map(a=>({x:a.x*width,y:a.y*height,v:a.visibility})))
+        .filter(p=>Math.min(p[23].v,p[24].v)>.45)
+        .sort((a,b)=>Math.hypot(b[11].x-b[23].x,b[11].y-b[23].y)-Math.hypot(a[11].x-a[23].x,a[11].y-a[23].y));
+      const points=poses[0]??null;
+      const multiple=poses.slice(1).some(p=>Math.hypot(p[23].x-p[11].x,p[23].y-p[11].y)>.045*height&&
+        Math.hypot(p[23].x-points[23].x,p[23].y-points[23].y)>.07*height);
+      frames.push({t,width,height,points,multiple});
+      if(multiple)crowd++;
+      if(crowd>=2&&i>=9&&scene.result(i+1).pan)break;
+      progress((i+1)/times.length);
+      await new Promise(resolve=>setTimeout(resolve,0));
+    }
+  }finally{model.close()}
+  return suggestRun(frames,{duration,fps,limit:frameLimit,interval,scene:scene.result(frames.length*2)});
+}
+

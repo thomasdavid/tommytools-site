@@ -1,43 +1,78 @@
-import {inspect,findContacts,classifyStart,poseAngles,shinAngle,startMetrics,nearest,summarise,motion,forecasts,quantile} from './analysis.mjs';
+import {inspect,findContacts,classifyStart,poseAngles,shinAngle,startMetrics,nearest,summarise,motion,forecasts,quantile} from './analysis.mjs?v=2';
 
 export const types={blocks:'Blocks',three:'3-point',standing:'Standing',fly:'Flying',unclear:'Unclear'};
 const ms=s=>Number.isFinite(s)?s*1000:null;
 
-export function prepare(frames,{ref,factor,mode,pan,scene,manual=false,from,to,fps,height,focused}){
-  const info=inspect(frames,ref);
+function translate(p,shift,sign){
+  return {...p,x:p.x+sign*shift.x,y:p.y+sign*shift.y};
+}
+// Bridge only one missing camera sample between two nearly equal offsets.
+// Never interpolate the runner, a cut, an edge frame or a long gap.
+function fillShift(frames,f,i){
+  if(f.shift?.valid)return f;
+  const a=frames[i-1],b=frames[i+1];
+  if(!a?.shift?.valid||!b?.shift?.valid||b.t-a.t>.085||b.t<=a.t||
+    Math.hypot(a.shift.x-b.shift.x,a.shift.y-b.shift.y)>f.width*.008)return f;
+  const u=(f.t-a.t)/(b.t-a.t);
+  const lerp=k=>a.shift[k]+u*(b.shift[k]-a.shift[k]);
+  return {...f,shift:{x:lerp('x'),y:lerp('y'),valid:true}};
+}
+
+export function prepare(frames,{ref,factor,mode,pan,scene,cameraMode='auto',suggested,motion,manual=false,from,to,fps,height,focused}){
+  const cut=scene?.cuts?.length>0;
+  const broadcast=scene?.pan||pan||cut||cameraMode==='broadcast'||(cameraMode==='auto'&&suggested==='broadcast');
+  const automatic=motion?.shake?'handheld':scene?.camera??suggested??'static';
+  const camera=broadcast?'broadcast':cameraMode==='auto'?automatic:cameraMode;
+  if(camera==='handheld'&&scene?.reliable)frames=frames.map((f,i)=>fillShift(frames,f,i));
+  const corrected=camera==='handheld'&&!!scene?.reliable&&frames.length>0&&frames.every(f=>f.shift?.valid);
+  const changing=broadcast||camera==='unknown'||(camera==='handheld'&&!corrected)||!!motion?.oblique;
+  // Keep the original frames for playback, taps and AI stills. Only the
+  // calculations use coordinates registered to the first background.
+  const stable=corrected?frames.map(f=>({...f,points:f.points?.map(p=>translate(p,f.shift,-1))})):frames;
+  const info=inspect(stable,ref);
   const detected=classifyStart(info,factor);
   const kind=mode==='auto'?detected.kind:mode;
   const start={kind,t:kind==='fly'?null:detected.t,auto:mode==='auto'};
-  const coverage=frames.length?info.samples.length/frames.length:0;
   const issues=[];
   const samples=info.samples;
-  const cut=scene?.cuts?.length>0;
+  const first=samples[0]?.t,last=samples.at(-1)?.t;
+  // Ignore empty track before entry and after exit. All misses WITHIN the
+  // visible run still count, including internal occlusions and tracking gaps.
+  const visible=frames.filter(f=>f.t>=first&&f.t<=last);
+  const coverage=visible.length?samples.length/visible.length:0;
   const jump=info.px && samples.some((p,i)=>{
     const a=samples[i-1];
     if(!a)return false;
     const dt=(p.t-a.t)/factor;
-    return dt<.1&&Math.hypot(p.hip.x-a.hip.x,p.hip.y-a.hip.y)/info.px>.12+dt*8;
+    return dt>.25 || (dt<.1&&Math.hypot(p.hip.x-a.hip.x,p.hip.y-a.hip.y)/info.px>.12+dt*8);
   });
-  const changing=scene?.pan||pan||cut;
   if(cut)issues.push('A camera cut or sudden motion was detected. Trim to a single shot.');
-  if(changing)issues.push('Moving camera or broadcast. Mark landings by hand for cadence. Angles are screen projections only.');
+  if(corrected)issues.push('Small camera shifts corrected using the background.');
+  if(changing)issues.push((broadcast?'Broadcast, zoom or sustained pan.':motion?.oblique?'The phone was tilted too far for a level side view.':'The background could not be tracked reliably.')+' Mark landings for cadence. Speed and distance are hidden.');
   if(!manual&&coverage<.65)issues.push('Too few frames with a clear pose. Trim to the visible section or reselect the athlete.');
-  if(jump)issues.push('Large position jump. Check the selection for a switch between athletes.');
+  if(jump)issues.push('Tracking gap or position jump. Check the selection for a switch between athletes.');
   if(!info.px)issues.push('Mark an upright height reference to set the scale.');
   if(!manual&&!info.moves&&!changing)issues.push('No consistent horizontal movement. Check the camera angle and clip limits.');
   if(info.spread>.22&&!ref)issues.push('Body scale varies too much. Mark standing height in the setup.');
   const usable=!changing&&!jump && info.px && (manual||(coverage>=.65&&info.moves&&(ref||info.spread<=.22)));
+  const lengths=samples.map(p=>p.stature).filter(Number.isFinite);
+  const quarter=Math.ceil(lengths.length/4);
+  const perspective=usable&&kind==='fly'&&lengths.length>=12&&
+    Math.abs(quantile(lengths.slice(0,quarter))-quantile(lengths.slice(-quarter)))>.10*info.estimate;
+  if(perspective)issues.push('The runner changes size across the frame. Speed is approximate and acceleration is hidden.');
   let contacts=manual||changing||jump?[]:findContacts(info,factor);
   if(start.t!=null)contacts=contacts.filter(c=>c.t>start.t+.145*factor);
+  if(corrected)contacts=contacts.map(c=>translate(c,nearest(frames,c.t).shift,1));
   const intervals=frames.slice(1).map((f,i)=>f.t-frames[i].t);
   const actual=quantile(intervals);
   const fileHz=actual>0?1/actual:fps;
   const hz=fileHz*factor;
-  const repeated=scene?.changeRatio<.62;
+  const changeRatio=visible.length&&scene?.changes?scene.changes.filter(t=>t>=first&&t<=last).length/visible.length:scene?.changeRatio;
+  const repeated=changeRatio<.62;
   const precise=hz>=59&&!repeated&&(!actual||quantile(intervals,.95)<1.9*actual);
   if(repeated)issues.push('Many nearly identical frames. Check for slow motion or a screen recording.');
   if(!precise)issues.push('Limited time resolution. Contact and flight times are hidden.');
-  return {frames,info,factor,from,to,height,ref,focused,manual,start,detected,coverage,contacts,issues,usable:!!usable,changing,precise,hz,fileHz};
+  return {frames,info,factor,from,to,height,ref,focused,manual,start,detected,coverage,contacts,issues,usable:!!usable,changing,camera,corrected,motion,perspective,precise,hz,fileHz};
 }
 
 export function measuredAngle(a,b,dir,kind){
@@ -49,8 +84,10 @@ export function calculate(run,known){
   const {info,start,factor,contacts,ref,coverage,height,precise,hz,usable,changing}=run;
   const launch=startMetrics(info,start,factor);
   const after=start.t==null?contacts:contacts.filter(c=>c.t>start.t);
-  const avg=summarise(usable?info:{...info,px:null},after,height,factor);
+  const measured=run.corrected?after.map(c=>translate(c,nearest(run.frames,c.t).shift,-1)):after;
+  const avg=summarise(usable?info:{...info,px:null},measured,height,factor);
   const path=usable&&info.moves?motion(info,avg.scale,factor,launch):[];
+  if(run.perspective)for(const p of path)p.acc=null;
   const split=launch?forecasts(path,known):null;
   const zero=start.t??after[0]?.t??run.from;
   const rows=avg.rows.map((r,i)=>{
@@ -62,7 +99,7 @@ export function calculate(run,known){
     const nearby=frame?.points&&Math.abs(frame.t-r.t)/factor<=.75/hz;
     const matches=nearby&&[31,32].some(j=>{
       const toe=frame.points[j];
-      return toe.v>=.35&&Math.hypot(toe.x-r.x,toe.y-r.y)<info.px*.13;
+      return toe.v>=.35&&Math.hypot(toe.x-after[i].x,toe.y-after[i].y)<info.px*.13;
     });
     const timed=prev&&prev.dt>=.115&&prev.dt<=.55;
     const close=point&&Math.abs(point.t-r.t)/factor<.06;
@@ -71,7 +108,7 @@ export function calculate(run,known){
       contactMs:precise?ms(r.contact):null,flightMs:precise?ms(r.flight):null,
       cadenceHz:timed?1/prev.dt:null,speedMps:prev?.speed??null,
       hipSpeedMps:close?point.speed:null,accelerationMps2:close?point.acc:null,
-      shinDeg:r.shin?.angle??(matches?shinAngle(frame,r,info.dir):null),
+      shinDeg:r.shin?.angle??(matches?shinAngle(frame,after[i],info.dir):null),
       trunkDeg:r.trunk?.angle??(nearby?poseAngles(frame.points,info.dir)?.lean??null:null)};
   });
   const data={start:start.kind,scale:ref?'standing':'pose',heightCm:height,fps:hz,

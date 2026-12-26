@@ -46,6 +46,24 @@ export function inspect(frames, referencePx=null) {
     moves:!!px && Math.abs(displacement)>.48*px && Math.abs(displacement)>travel*.58};
 }
 
+// Estimate the ground from the low shoe positions in several parts of the
+// image. A modest camera roll can exceed the shoe tolerance across a wide shot.
+function floorSlope(feet,px){
+  if(feet.length<16)return 0;
+  const xs=feet.map(f=>f.x),left=Math.min(...xs),span=Math.max(...xs)-left;
+  if(span<1.6*px)return 0;
+  const bins=Array.from({length:Math.min(7,Math.max(3,Math.round(span/px)))},()=>[]);
+  for(const f of feet)bins[Math.min(bins.length-1,Math.floor((f.x-left)*bins.length/span))].push(f);
+  const edge=bins.filter(bin=>bin.length>=3).map(bin=>{
+    const y=quantile(bin.map(f=>f.y),.90);
+    return {x:quantile(bin.filter(f=>f.y>=y-.03*px).map(f=>f.x)),y};
+  });
+  if(edge.length<3)return 0;
+  const slopes=edge.flatMap((a,i)=>edge.slice(i+1).filter(b=>b.x-a.x>.45*px).map(b=>(b.y-a.y)/(b.x-a.x)));
+  const m=quantile(slopes);
+  return m&&Math.abs(m)<.12&&Math.abs(m)*span>.04*px ? m : 0;
+}
+
 // A foot can be assigned to the opposite leg when the ankles cross. Search
 // for stationary, low toe positions in space and time, across BOTH tracks.
 export function findContacts(info, factor=1) {
@@ -57,32 +75,41 @@ export function findContacts(info, factor=1) {
       const toe=f.points[31+s], heel=f.points[29+s], ankle=f.points[27+s];
       if(!good(toe,.36)||!good(ankle,.32)) continue;
       const y=good(heel,.4)? Math.max(toe.y,heel.y):toe.y;
-      if(y-f.hip.y<.27*px || y-f.hip.y>.68*px || y>f.height*1.01 || toe.x<0 || toe.x>f.width) continue;
+      if(y-f.hip.y<.27*px || y-f.hip.y>.68*px || y>f.height*1.01 || toe.x<.09*px || toe.x>f.width-.09*px) continue;
       feet.push({s,t:f.t,x:toe.x,y,hip:f.hip.x,v:toe.v??1});
     }
   }
-  const floor=quantile(feet.map(a=>a.y),.93);
-  if(!floor) return [];
-  const ground=feet.filter(o=>o.y>=floor-.054*px && o.y<floor+.065*px);
+  const m=floorSlope(feet,px);
+  const intercept=quantile(feet.map(a=>a.y-a.x*m),.93);
+  if(intercept==null)return [];
+  const floorAt=x=>intercept+x*m;
+  const ground=feet.filter(o=>o.y>=floorAt(o.x)-.06*px && o.y<floorAt(o.x)+.065*px);
+  const sparse=quantile(samples.slice(1).map((p,i)=>(p.t-samples[i].t)/factor))>.024;
   const options=[];
   for(let i=0;i<ground.length;i++){
     const a=ground[i], group=new Map();
     for(let j=i;j<ground.length && ground[j].t-a.t<=.225*factor;j++){
       const b=ground[j];
-      if(Math.abs(b.x-a.x)>px*.051 || Math.abs(b.y-a.y)>.055*px) continue;
+      if(Math.abs(b.x-a.x)>px*(sparse?.075:.051) || Math.abs(b.y-a.y)>.055*px) continue;
       const prev=group.get(b.t);
       if(!prev || Math.abs(b.x-a.x)<Math.abs(prev.x-a.x))group.set(b.t,b);
     }
     const cluster=[];
+    let gap=false;
     for(const g of group.values()){
-      if(cluster.length && (g.t-cluster.at(-1).t)/factor>.052) break;
+      if(cluster.length && (g.t-cluster.at(-1).t)/factor>.052){
+        if(!sparse||gap||(g.t-cluster.at(-1).t)/factor>.085)break;
+        gap=true;
+      }
       cluster.push(g);
     }
     const b=cluster.at(-1), span=(b.t-a.t)/factor;
-    if(cluster.length<2 || span<.032 || (b.hip-a.hip)*dir<px*.038) continue;
+    if(cluster.length<(gap?3:2) || span<.032 || (b.hip-a.hip)*dir<px*.038) continue;
     const x=quantile(cluster.map(c=>c.x)),y=quantile(cluster.map(c=>c.y));
+    const floor=floorAt(x);
     const start=(x-a.hip)*dir/px, end=(x-b.hip)*dir/px;
     if(start<-.18 || start>.46 || end>.19 || end<-.49 || y<floor-.037*px)continue;
+    if(sparse&&(a.y<y-.038*px||start<-.025&&a.t-samples[0].t<.15*factor))continue;
     const jitter=mean(cluster.map(c=>Math.abs(c.x-x)))/px;
     const score=Math.min(.17,span)+.045*mean(cluster.map(c=>c.v))-jitter-
       .6*Math.abs(y-floor)/px-.065*Math.abs(start-.15)-.035*Math.abs(end+.2);
@@ -95,6 +122,16 @@ export function findContacts(info, factor=1) {
   }
   picked.sort((a,b)=>a.t-b.t);
   for (const [i,c] of picked.entries()) {
+    // At low frame rates jitter can split a plant. Include the previous
+    // frame only if the toe is already low and ahead of the same hip.
+    if(sparse){
+      const prior=ground.find(p=>{
+        const dt=(c.t-p.t)/factor,ahead=(c.x-p.hip)*dir/px;
+        return dt>0&&dt<.046&&ahead>.1&&ahead<.34&&Math.abs(p.x-c.x)<.099*px&&
+          Math.abs(p.y-c.y)<.035*px&&p.y>=floorAt(p.x)-.048*px;
+      });
+      if(prior&&(!i||prior.t-picked[i-1].t>=.137*factor))c.t=prior.t;
+    }
     if (c.off >= (picked[i+1]?.t ?? Infinity) || c.off===samples.at(-1).t) c.off=null;
   }
   return picked;
@@ -181,6 +218,18 @@ function slope(pairs){
   return den>1e-10? pairs.reduce((s,[x,y])=>s+(x-mx)*(y-my),0)/den : null;
 }
 
+export function startPosture(before,px){
+  const pose=before.map(({points:p,hip,shoulder})=>{
+    const ground=Math.max(p[31].y,p[32].y,p[29].y,p[30].y);
+    const hands=[15,16].filter(s=>good(p[s],.28)&&p[s].y>ground-.136*px).length;
+    return {hands,crouch:hip.y-shoulder.y<.145*px && ground-hip.y<.505*px};
+  });
+  const hands=quantile(pose.map(a=>a.hands));
+  const crouch=pose.filter(a=>a.crouch).length>=pose.length/2;
+  const kind=crouch && hands>=1.5?'blocks':(crouch||hands>=1?'three':'standing');
+  return {kind,tentative:crouch||hands>0};
+}
+
 // A set position must precede sustained forward motion. A crouch with both
 // hands down can also be a four-point start without hardware.
 export function classifyStart({samples,dir,px,moves},factor=1) {
@@ -194,16 +243,8 @@ export function classifyStart({samples,dir,px,moves},factor=1) {
     if(Math.max(...xs)-Math.min(...xs)>px*.041)continue;
     const g=nearest(samples,t+.16*factor), h=nearest(samples,t+.31*factor);
     if((g.hip.x-base)*dir<.058*px||(h.hip.x-base)*dir<.21*px)continue;
-    const pose=before.map(({points:p,hip,shoulder})=>{
-      const ground=Math.max(p[31].y,p[32].y,p[29].y,p[30].y);
-      const hands=[15,16].filter(s=>good(p[s],.28)&&p[s].y>ground-.136*px).length;
-      return {hands,crouch:hip.y-shoulder.y<.145*px && ground-hip.y<.505*px};
-    });
-    const hands=quantile(pose.map(a=>a.hands));
-    const crouch=pose.filter(a=>a.crouch).length>=pose.length/2;
-    const kind=crouch && hands>=1.5?'blocks':(crouch||hands>=1?'three':'standing');
     const onward=samples.slice(i).find(a=>(a.hip.x-base)*dir>.022*px&&a.t<t+.19*factor);
-    return {kind,t:Math.max(t,(onward?.t??t)-(samples[i+1].t-t)),tentative:crouch||hands>0};
+    return {...startPosture(before,px),t:Math.max(t,(onward?.t??t)-(samples[i+1].t-t))};
   }
   return fly;
 }

@@ -117,3 +117,101 @@ test('manual angle corrections override the pose only on the chosen landing',()=
   const second=calculate(run,null).rows;
   near(second[0].shinDeg,45);assert.deepEqual(first.slice(1),second.slice(1));
 });
+import {suggestRun} from '../projects/sprint-gait-analysis/prescan.mjs';
+import {CameraMotion} from '../projects/sprint-gait-analysis/camera.mjs';
+import {phoneMotion,motionSummary,groundSample,stableRange,bodyGuide} from '../projects/sprint-gait-analysis/capture.mjs';
+
+test('cover the visible sprint, excluding empty track but rejecting internal gaps',()=>{
+  const frames=flying(30,1,-1).map(f=>({...f,t:f.t+2}));
+  const padded=Array.from({length:180},(_,i)=>frames[i-60]??{t:i/30,points:null});
+  const run=prepare(padded,{...options,ref:null,fps:30,to:6});
+  assert.equal(run.usable,true);near(run.coverage,1);
+  assert.equal(run.contacts.length,8);near(calculate(run).avg.cadence,5);
+  const gap=prepare(padded.map(f=>f.t>2.4&&f.t<2.8?{...f,points:null}:f),{...options,fps:30});
+  assert.equal(gap.usable,false);
+  const jump=prepare(frames.map(f=>f.t===2.4?body(200,2.4):f),options);
+  assert.equal(jump.usable,false);
+});
+test('recover planted toes on a sloped ground line at 30 fps',()=>{
+  for(const direction of [1,-1]){
+    const frames=flying(30,1,direction);
+    for(const f of frames)for(const p of new Set(f.points))p.y+=.05*(p.x-(direction>0?800:2900));
+    const r=prepare(frames,{...options,fps:30});
+    assert.equal(r.contacts.length,8);near(calculate(r).avg.speed,8);
+  }
+});
+const scanOptions={duration:5,interval:.15,limit:780,fps:30};
+for(const kind of ['blocks','three','standing','fly']){
+  test('sparse scan recognises '+kind+' and retains the lead-in',()=>{
+    const frames=Array.from({length:29},(_,i)=>{
+      const t=i*.15;
+      if(t<.6||t>3.1)return {t,points:null};
+      return body(150+650*Math.max(0,t-(kind==='fly'?.6:1.35)),t,t<1.6?kind:'fly');
+    });
+    const suggestion=suggestRun(frames,scanOptions);
+    assert.equal(suggestion.kind,kind);assert.equal(suggestion.dir,1);
+    assert(suggestion.from<1.35&&suggestion.to>3&&suggestion.to<4);
+    assert(suggestion.preview>=.6&&suggestion.preview<=3);
+  });
+}
+test('sparse scan declines to choose among athletes or trim a stationary subject',()=>{
+  const still=Array.from({length:14},(_,i)=>body(900,i*.15));
+  assert.equal(suggestRun(still,scanOptions).from,undefined);
+  const race=suggestRun(still.map(f=>({...f,multiple:true})),{...scanOptions,scene:{pan:true}});
+  assert.equal(race.multiple,true);assert.equal(race.pan,true);assert.equal(race.kind,undefined);
+});
+test('camera classification separates translation from sustained pan and cuts',()=>{
+  const initial=new Uint8Array(144*80);
+  let seed=5;
+  for(let i=0;i<initial.length;i++){seed=(seed*16807)%2147483647;initial[i]=seed%256}
+  const camera=new CameraMotion();
+  for(let i=0;i<12;i++)camera.read(initial,1440,800);
+  assert.equal(camera.result(false).camera,'static');
+  for(let i=0;i<30;i++){
+    const dx=Math.round(2*Math.sin(i*.4)),dy=Math.round(Math.sin(i*.35));
+    const frame=initial.map((_,k)=>initial[k-dx-dy*144]??0);
+    const shift=camera.read(frame,1440,800);
+    assert(shift.valid);near(shift.x,10*dx,1.3);near(shift.y,10*dy,1.3);
+  }
+  assert.equal(camera.result(false).camera,'handheld');
+  assert.equal(camera.result(true).camera,'broadcast');
+  const pan=new CameraMotion();
+  for(let dx=0;dx<8;dx++)pan.read(initial.map((_,k)=>initial[k-dx]??0),1440,800);
+  assert.equal(pan.result(false).camera,'broadcast');
+});
+test('handheld measurements are corrected while the overlay stays in the source space',()=>{
+  const frames=flying(60).map(f=>{
+    const shift={x:22*Math.sin(20*f.t),y:15*Math.cos(21*f.t),valid:true};
+    return {...f,shift,points:f.points.map(p=>({...p,x:p.x+shift.x,y:p.y+shift.y}))};
+  });
+  const scene={camera:'handheld',reliable:true};
+  const run=prepare(frames,{...options,scene,fps:60});
+  assert(run.corrected);assert.equal(run.contacts.length,8);
+  const r=calculate(run);
+  near(r.avg.speed,8);near(r.avg.step,1.6);near(r.avg.hipSpeed,8);
+  near(run.contacts[0].y,215);near(r.rows[0].shinDeg,90);
+  assert.equal(prepare(frames,{...options,scene:{...scene,reliable:false}}).usable,false);
+  assert.equal(prepare(frames,{...options,scene,motion:{oblique:true}}).usable,false);
+});
+test('recording sensors respect orientation, missing data and the selected time window',()=>{
+  const phone=phoneMotion({accelerationIncludingGravity:{x:-9.81,y:0,z:0},rotationRate:{alpha:0,beta:0,gamma:1}},true);
+  near(phone.tilt,0);near(phone.roll,0);
+  assert.equal(phoneMotion({},false),null);
+  const levels=motionSummary([0,1,2,3].map(t=>({...phone,t,spin:t?1:120})),1,3);
+  assert(!levels.shake);
+  assert.equal(motionSummary([]),null);
+  const f=body(500,0);
+  for(const p of new Set(f.points))p.y+=20;
+  const guide=bodyGuide(f.points,1000,260,186,levels);
+  near(guide.ground,220);assert(guide.height>0);
+  assert.equal(bodyGuide(null,1000,260,186,levels),null);
+});
+test('AR setup accepts a stable horizontal surface below the phone',()=>{
+  const view={transform:{position:{x:3,y:1.15,z:4}}};
+  const hit={transform:{position:{x:0,y:0,z:0},matrix:{5:1}}};
+  const range=groundSample(view,hit);
+  near(range.distance,5);near(range.height,1.15);
+  assert.equal(stableRange([range]),null);
+  assert.deepEqual(stableRange(Array(12).fill(range)),range);
+  hit.transform.matrix[5]=.1;assert.equal(groundSample(view,hit),null);
+});

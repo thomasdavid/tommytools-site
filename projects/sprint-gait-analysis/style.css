@@ -11,3 +11,13 @@
 #targetTools{margin:14px 0 6px}#targetNote{font-size:13px}#panLabel{margin:11px 0 0}#unit{font-weight:550}#manual{display:flex;margin:4px auto 0}#badge:empty,#readout:empty,#stepEditor:empty{display:none}#liveBtns button{font-size:14px}#liveBtns .primary{padding:9px 13px}#chart text{font:13px DM,sans-serif;fill:#415660}#panel:has(#loaded:not([hidden])){padding:22px 26px}.warning{color:#883c16}.scroll th:first-child,.scroll td:first-child{position:sticky;left:0;background:#f5f7f5}.scroll th:first-child{z-index:2}#clipName{margin:7px 0}#overview .tab select{width:auto}#steps .scroll{scrollbar-color:#65818e #f7faf9}.screen .readout{white-space:pre-line;text-align:right}#liveClose{color:white}#stepEditor .minor.active{background:#ffebdf}#quality{line-height:1.55}#feedback:empty{display:none}#chart:empty{display:none}body.marking .viewer{box-shadow:inset 0 0 0 2px var(--paint)}
 @media(max-width:530px){#panel:has(#loaded:not([hidden])){padding:15px 16px}.screen .readout{font-size:9px;padding:4px}.screen .corner{font-size:9px}.screen .corner,.screen .readout{top:3px}#targetTools button{min-height:36px}}
 #zoom{position:absolute;bottom:7px;right:9px;color:white;background:#102531e6;padding:2px 9px;border-radius:4px;min-height:31px;border:1px solid #99aeb8;font-size:13px;font-weight:650}#zoom:focus-visible{outline-color:white}
+#autoScan{margin:15px 0 8px;padding:4px 0 6px;border-top:1px solid var(--stroke)}
+#autoScan strong{font-size:15px}#autoScan .line{gap:4px}#autoNote,#scanAction{font-size:13px}
+#autoProgress{width:100%;height:4px;margin-top:8px;display:block}
+#scanBand{height:3px;position:absolute;bottom:-4px;background:var(--paint);pointer-events:none}
+#autoScan .link{min-height:34px}#options #more{margin-top:11px}
+#devicePanel{margin:14px 0;border-top:1px solid var(--stroke);padding-top:10px}
+#devicePanel p{margin:5px 0;font-size:13px;overflow-wrap:anywhere}#devicePanel h3{font-size:15px}
+#range{display:flex;margin:0 auto}#arOverlay{position:fixed;inset:0;display:grid;place-items:center}
+#arOverlay>span{font-size:40px;color:white;text-shadow:0 0 3px black}#arOverlay>div{position:absolute;bottom:5%;left:5%;right:5%;background:#102531ef;padding:18px;border-radius:8px;text-align:center}
+#arOverlay p{color:white}#arOverlay button{margin:8px}

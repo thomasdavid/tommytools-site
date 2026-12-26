@@ -2,8 +2,9 @@ import {clamp,nearest,poseAngles} from './analysis.mjs?v=2';
 import {frameLimit,readClip,scanVideo,analyseClip,contactSheet,seek,createPose,waitVideo} from './video.mjs?v=5';
 import {cameras} from './camera.mjs';
 import {cameraSettings,cameraLabel,phoneMotion,motionSummary,levelLabel,bodyGuide,rangeLabel,measureLane} from './capture.mjs';
-import {prepare,calculate,types,measuredAngle} from './report.mjs?v=4';
-import {pointOnVideo,paint,plot} from './draw.mjs';
+import {prepare,calculate,types,measuredAngle} from './report.mjs?v=6';
+import {pointOnVideo,paint,plot} from './draw.mjs?v=6';
+import {kph} from './review.mjs?v=6';
 
 const $=id=>document.getElementById(id);
 const show=(id,yes=true)=>$(id).hidden=!yes;
@@ -13,7 +14,17 @@ const num=id=>Number($(id).value);
 const fmt=(n,d=2,unit='')=>Number.isFinite(n)?n.toFixed(d)+unit:'—';
 const note=message=>{say('notice',message||'');show('notice',!!message)};
 const video=$('video'),canvas=$('canvas');
-const goViewer=()=>$('viewer').scrollIntoView({block:'nearest'});
+const goViewer=()=>$('player').scrollIntoView({block:'nearest'});
+const metric=()=>$('speedUnit').value==='mps';
+const speedNumber=v=>metric()?v:kph(v);
+const speedLabel=()=>metric()?'m/s':'km/h';
+const formatSpeed=v=>fmt(speedNumber(v),1,' '+speedLabel());
+let shownStep=-1;
+$('examplePoints').onchange=()=>{
+  const active=$('examplePoints').checked;
+  $('examplePose').src='sprint.svg?v=6'+(active?'#overlay':'');
+  $('examplePose').alt='Side view of a sprinter'+(active?' showing the trunk and knee angles':'');
+};
 let clip=null, reference=null, pins=[], run=null, result=null;
 let action=null, mark=null, pending=null, live=null, history=[],selected=null;
 let generation=0,review=null,zoom=1,centre=null;
@@ -33,20 +44,34 @@ function magnify(point){
   const y=clamp((canvas.height/2-centre.y)*scale*zoom,-rect.height*(zoom-1)/2,rect.height*(zoom-1)/2);
   video.style.transform=canvas.style.transform='translate('+x+'px,'+y+'px) scale('+zoom+')';
 }
-on('zoom',()=>{
-  zoom=zoom===1?2:zoom===2?3:1;
-  say('zoom',zoom===1?'2×':zoom===2?'3×':'1×');refresh();
-});
+function setZoom(value){
+  zoom=value;
+  const next=zoom===3?1:zoom+1;
+  say('zoom',value+'×');
+  $('zoom').setAttribute('aria-label','Zoom '+value+'×. Change to '+next+'×');
+  $('zoom').title='Change to '+next+'×';
+  // Keep the entire tracked body and angle labels in wide, short crops.
+  const ratio=run?.info.px/canvas.width;
+  $('screen').style.setProperty('--fit',zoom>1&&ratio?Math.min(86,ratio*zoom*156)+'cqw':'0px');
+  refresh();
+}
+on('zoom',()=>setZoom(zoom===3?1:zoom+1));
 window.addEventListener('resize',()=>{if(clip&&zoom!==1)refresh()});
 function mode(state){
   const has=state!=='home', done=state==='result', cam=state==='live', busy=state==='busy';
   document.body.classList.toggle('review',has);
+  document.body.classList.toggle('analysed',done);
+  show('intro',!has);show('traces',done);
+  if(!done)$('screen').style.removeProperty('--fit');
+  $('seek').min=done?run.from:0;
+  $('seek').max=done?run.to:clip?.duration||1;
+  if(done)show('scanBand',false);
   show('poster',!has);show('player',has);show('homeNotes',!has);
   show('setup',!done);show('empty',!has);show('summary',done);show('results',done);
   show('loaded',has&&!cam);show('change',state==='setup');show('clipName',has);
   show('zoom',done);show('transport',has&&!cam&&!busy);show('busy',busy);show('liveBtns',cam);
   $('setup').inert=busy;
-  say('setupTitle',cam?'Live camera':has?'Run setup':'New run');
+  say('setupTitle',cam?'Live camera':has?'Run setup':'Analyse a sprint');
 }
 function clear(){
   reading?.abort();reading=null;finder?.abort();finder=null;setScanning(false);
@@ -61,12 +86,13 @@ function clear(){
   $('mode').value='auto';$('factor').value='1';$('known').value='';
   $('more').open=false;$('bones').checked=true;$('playback').value='1';video.playbackRate=1;
   $('ticks').replaceChildren();say('readout','');say('badge','');say('feedback','');
+  $('analysisReport').open=false;
   note('');mode('home');
 }
 function setTime(t,pause=true){
   if(!clip||pending)return;
   if(pause)video.pause();
-  video.currentTime=clamp(t,0,Math.max(0,clip.duration-.001));
+  video.currentTime=clamp(t,run?.from??0,Math.max(0,(run?.to??clip.duration)-.001));
   refresh(video.currentTime);
 }
 function atFrame(t){
@@ -83,6 +109,7 @@ function refresh(t=video.currentTime){
 
   $('seek').value=t;
   say('clock',fmt(t,3)+' s');
+  $('seek').setAttribute('aria-valuetext',fmt(t,3)+' seconds in video');
   const f=atFrame(t), path=result?.path||[],mv=nearest(path,t);
   const a=action?mark:null;
   const pin=!run&&nearest(pins,t);
@@ -90,15 +117,19 @@ function refresh(t=video.currentTime){
   if(result) {
     step=result.after.findIndex(o=>t>=o.t-.5/run.fileHz&&t<=(o.off??o.t+.05*run.factor)+.5/run.fileHz)+1;
     if(step)landing=result.after[step-1];
-    if($('cursor')&&path.length>1)$('cursor').setAttribute('transform','translate('+clamp(526*(t-path[0].t)/(path.at(-1).t-path[0].t),0,526)+' 0)');
+    syncTimeline(t,mv);
   }
   const track=f?.points;
   $('readout').style.right=track&&zoom===1&&track[23].x>.7*canvas.width?'44%':'';
   magnify(track?{x:(track[23].x+track[24].x)/2,y:(track[23].y+track[24].y)/2}:landing&&run?.info?.px?{x:landing.x,y:landing.y-.41*run.info.px}:null);
-  paint(canvas,{points:f?.points,dir:run?.info.dir,show:$('bones').checked,landing,step,atTouchdown:landing&&Math.abs(t-landing.t)<.7/run.fileHz?landing:null,mark:a,pin:pin&&Math.abs(pin.t-t)<.1?pin:null});
+  const support=step?result.forms[step-1]?.support:null;
+  const fullSupport=support&&f&&Math.abs(f.t-support.t)<.45/run.fileHz?support:null;
+  const atTouchdown=landing&&Math.abs(t-landing.t)<.7/run.fileHz?landing:null;
+  paint(canvas,{points:f?.points,dir:run?.info.dir,show:$('bones').checked,landing,step,atTouchdown,fullSupport,mark:a,pin:pin&&Math.abs(pin.t-t)<.1?pin:null});
   const inRange=run&&t>=run.from-.001&&t<=run.to+.002;
-  say('badge',action?'Tap frame':!run?pins.length?'Athlete selected':'':!inRange?'Outside trim':step?'Step '+step:run.manual?'Manual':!f?.points?'Pose unclear':types[run.start.kind]);
-  say('readout',mv&&Math.abs(mv.t-t)<.06*run.factor&&mv.speed!=null?fmt(mv.speed,1,' m/s')+(mv.acc!=null?'\n'+fmt(mv.acc,1,' m/s²'):''):'');
+  const phase=fullSupport?' · Support':atTouchdown?' · Landing':'';
+  say('badge',action?'Tap frame':!run?pins.length?'Athlete selected':'':!inRange?'Outside trim':step?'Step '+step+phase:run.manual?'Manual':!f?.points?'Pose unclear':types[run.start.kind]);
+  say('readout',mv&&Math.abs(mv.t-t)<.06*run.factor&&mv.speed!=null?formatSpeed(mv.speed)+(mv.acc!=null?'\n'+fmt(mv.acc,1,' m/s²'):''):'');
 }
 function stepBy(sign){
   if(!clip||pending)return;
@@ -152,19 +183,24 @@ on('previewRun',()=>{
   video.play().catch(()=>{previewTo=null;updatePlay();note('Preview unavailable. Use the timeline to review the selection.')});
 });
 $('seek').oninput=()=>setTime(num('seek'));
+$('seek').onkeydown=e=>{
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+    e.preventDefault();stepBy(e.key==='ArrowRight'?1:-1);
+  }
+};
 $('playback').onchange=()=>video.playbackRate=num('playback');
 $('bones').onchange=()=>refresh();
 window.addEventListener('keydown',e=>{
   if(e.key==='Escape')stopAction();
-  if(!clip||pending||document.querySelector('dialog[open]')||e.target.matches('input,select,button,summary,textarea'))return;
+  if(!clip||pending||document.querySelector('dialog[open]')||e.target.closest('input,select,button,summary,textarea,.scroll'))return;
   if([' ','ArrowLeft','ArrowRight'].includes(e.key)){
     e.preventDefault();if(e.key===' ')togglePlay();else stepBy(e.key==='ArrowRight'?1:-1);
   }
 });
 on('guideBtn',()=>$('guide').showModal());
-for(const id of ['methodBtn','sample'])on(id,()=>$('method').showModal());
+on('methodBtn',()=>$('method').showModal());
 for(const id of ['pick','change'])on(id,()=>$('file').click());
-on('reset',clear);
+on('reset',()=>{clear();$('height').focus()});
 for(const id of ['file','camera'])$(id).onchange=e=>{
   const file=e.target.files[0];e.target.value='';if(file)openFile(file);
 };
@@ -391,8 +427,11 @@ async function analyse(manual){
       approximateTimestamps:!!(clip.unknown||(!manual&&clip.fallback))});
     if(!manual&&!analysis.info.samples.length)throw Error('No clear pose found. Check the trim, reselect the runner or mark steps manually.');
     run=analysis;history=[];selected=null;pending=null;
-    mode('result');tab(manual?'steps':'overview');render();
-    const t=run.start.t??run.contacts[0]?.t??run.info.samples[0]?.t??from;
+    mode('result');tab(manual||run.start.kind==='fly'?'steps':'overview');render();
+    const formIndex=result.forms.findIndex((f,i)=>f?.support&&result.rows[i].strideM!=null);
+    const clearIndex=formIndex>=0?formIndex:result.forms.findIndex(Boolean);
+    const t=run.start.t??result.after[clearIndex]?.t??run.contacts[0]?.t??run.info.samples[0]?.t??from;
+    setZoom(!manual&&run.info.px&&run.info.px<canvas.width*.21&&canvas.width>canvas.height*2.15?2:1);
     setTime(t+.05/run.fileHz);
     goViewer();
   }catch(e){
@@ -403,7 +442,7 @@ on('scan',()=>analyse(false));on('manual',()=>analyse(true));
 on('cancel',()=>{pending?.abort();say('progressMsg','Stopping…')});
 on('edit',()=>{
   zoom=1;say('zoom','2×');magnify();stopReview();stopAction();video.pause();run=result=null;history=[];selected=null;
-  $('ticks').replaceChildren();mode('setup');note('');refresh();goViewer();
+  $('ticks').replaceChildren();mode('setup');updateSetup();note('');refresh();goViewer();
 });
 function tab(name){
   for(const btn of document.querySelectorAll('[data-tab]')){
@@ -414,7 +453,7 @@ function tab(name){
   if(name!=='steps')stopAction();
 }
 for(const btn of document.querySelectorAll('[data-tab]'))btn.onclick=()=>tab(btn.dataset.tab);
-on('jump',()=>{tab('steps');$('results').scrollIntoView({block:'start'})});
+on('jump',()=>{tab('steps');document.querySelector('[data-tab="steps"]').focus();$('results').scrollIntoView({block:'start'})});
 function list(id,rows){
   const grid=$(id).tagName==='DL'?$(id):document.createElement('dl');
   grid.replaceChildren();
@@ -441,54 +480,165 @@ function render(){
   result=calculate(run,num('known')||null);
   const {data,avg,rows,launch,split,path,after}=result;
   const kind=run.start.kind,fly=kind==='fly';
-  const unit=run.usable?'m/s':'Hz';
-  say('meanSpeed',fmt(run.usable?avg.speed:avg.cadence));say('unit',unit);
-  say('scoreLabel',run.usable?'Estimated average step speed':'Step frequency');
-  if(!run.usable&&!avg.cadence){
-    say('meanSpeed',rows.length);say('unit',rows.length===1?'landing':'landings');
-    say('scoreLabel','Mark two landings in Steps to calculate cadence');
-  }
   say('resultTitle',types[kind]+(fly?' sprint':' start'));
-  say('resultMeta',fmt(run.height,1,' cm')+' · '+(run.manual?'Manual':fmt(run.hz,1,' fps'))+' · '+cameras[run.camera]+' · '+(run.usable?(reference?'Standing scale':'Estimated scale'):'Timing & angles'));
-  const stats=[['Landings',rows.length],['Step rate',fmt(avg.cadence,2,' Hz')],['Mean step',fmt(avg.step,2,' m')],['Mean stride',fmt(avg.stride,2,' m')],['Stride rate',fmt(avg.strideHz,2,' Hz')],['Contact',run.precise&&avg.contact?fmt(avg.contact*1000,0,' ms'):'—']];
-  if(!run.precise&&avg.hipSpeed>0)stats[5]=['Hip speed',fmt(avg.hipSpeed,2,' m/s')];
-  if(!run.usable)stats.splice(1,5,['Interval span',rows.length>1?fmt(rows.at(-1).timeS-rows[0].timeS,2,' s'):'—'],['Front shin',fmt(launch?.setShin,0,'°')],['Pose coverage',run.manual?'—':fmt(run.coverage*100,0,'%')]);
-  if(!run.usable&&!avg.cadence)stats.shift();
-  list('numbers',stats);
+  say('resultMeta',+run.height.toFixed(1)+' cm · '+(run.manual?'Manual':+run.hz.toFixed(1)+' fps')+' · '+cameras[run.camera]);
+  list('numbers',[
+    ['Landings',rows.length],
+    ['Step rate',fmt(avg.cadence,2,' Hz')],
+    ['Ground contact',fmt(data.contactMs,0,' ms')],
+    ['Flight',fmt(data.flightMs,0,' ms')]
+  ]);
+  showSpeeds();
+  list('distances',[
+    ['Mean step',fmt(avg.step,2,' m')],
+    ['Mean stride',fmt(avg.stride,2,' m')],
+    ['Stride rate',fmt(avg.strideHz,2,' Hz')],
+    ['Hip average',formatSpeed(avg.hipSpeed)]
+  ]);
+  const {peak}=result;
+  show('goPeak',!!peak);
+  if(peak)say('goPeak','View fastest section · '+rangeText(peak.from,peak.to));
+  say('peakNote',!run.usable?'Distance and speed unavailable. Check the camera and height reference.':
+    !peak?'Top speed needs 0.5 s of continuous hip tracking, stable scale and reliable timestamps.':
+    'Fastest half-second of hip movement. '+(reference?'Scaled from standing height.':'Scaled from body proportions.'));
+  $('formStep').replaceChildren(...rows.map((r,i)=>new Option('Step '+(i+1),i)));
+  show('formStep',!!rows.length);
+  shownStep=-2;
+  const count=result.forms.filter(Boolean).length;
+  say('formNote',count?(fly?'':'Start mechanics differ from upright sprinting. ')+
+    'Knees visible at '+count+' of '+rows.length+' landings. Offsets use standing height.'+(run.precise?'':' Frame timing is approximate.'):
+    !rows.length?'Mark a landing to review it.':'No reliable view of both legs at touchdown. Check the side view and selected athlete.');
+  show('touchCheck',!!count);show('supportCheck',!!count);
   $('startKind').value=kind;
   const explain=run.start.auto?(fly?'No clear stationary start detected. ':'Suggested from early movement and hand positions. Check the start type. '):'';
   say('startNote',explain+(fly?'Landing times start at the first contact. Select a start type to mark first movement.':run.start.t==null?'Pause on the first frame of movement, then set it below.':('First movement at '+fmt(run.start.t,3,' s')+' in the file. '+(launch?.release!=null?'Review push-off at '+fmt(launch.release,3,' s')+'.':'Mark the final frame with the front shoe planted.')+(run.changing?'':' Projection uses hip travel '+(launch?.release!=null?'around push-off.':'early in the drive.')))));
   show('startTools',!fly);show('startData',!fly&&!!launch);
   $('goStart').disabled=run.start.t==null;$('pushHere').disabled=!launch;
   if(launch)list('startData',[['Projection',fmt(data.projectionDeg,0,'°')],['Front shin at set',fmt(data.frontShinDeg,0,'°')],['Push angle',fmt(data.pushAngleDeg,0,'°')],['Push time',fmt(data.pushMs,0,' ms')],['Trunk at set',fmt(poseAngles(launch.set.points,run.info.dir)?.lean,0,'°')],['First landing',fmt(rows[0]?.timeS,3,' s')]]);
-  drawPlot();
   list('splits',[5,10,20,30,40,60].map(dist=>{
     const f=split?.entries.find(a=>a.d===dist);
     return [dist+' m'+(f?.time?(f.observed?' · video':' · model'):''),fmt(f?.time,2,' s')];
   }));
-  show('maxField',!fly&&!!path.length);
-  say('fitText',fly?'Split estimates need a visible stationary start.':!path.length?'Splits need a clear hip track and a fixed, side-on camera.':(split?.fit?'Modelled top speed '+fmt(split.fit.v,2,' m/s')+' over a '+fmt(split.span,1,' m')+' sample. The model assumes a plateau.':'For projections, aim for a clean start covering at least 8 m and 1.55 s, or supply a top speed with at least 3 m and 0.85 s. Poor fits are withheld.')+' Times start at movement and exclude reaction time. Modelled splits are scenarios.');
+  show('splits',!fly&&!!path.length);show('maxField',!fly&&!!path.length);
+  say('fitText',fly?'Split estimates need a visible stationary start.':!path.length?'Splits need a clear hip track and a fixed, side-on camera.':(split?.fit?'Modelled top speed '+fmt(split.fit.v,1,' m/s')+' over a '+fmt(split.span,1,' m')+' sample. The model assumes a plateau.':'For projections, aim for a clean start covering at least 8 m and 1.55 s, or supply a top speed with at least 3 m and 0.85 s. Poor fits are withheld.')+' Times start at movement and exclude reaction time. Modelled splits are scenarios.');
   const q=[run.manual?'Manual touchdown timing':fmt(run.coverage*100,0,'%')+' pose coverage between first and last detection',fmt(1000/run.hz,1,' ms')+' per file frame at capture speed'];
   if(clip.capture)q.push(...[cameraLabel(clip.capture.settings),levelLabel(run.motion),rangeLabel(clip.capture.range)].filter(Boolean));
   if(run.usable){
     q.push(fmt(run.info.px,0,' px')+' per athlete height',fmt(100/run.height,2,'%')+' speed change per cm entered');
     if(!reference)q.push('Automatic height uses body proportions. Mark an upright reference to improve scale.');
-    if(avg.hipSpeed)q.push('Hip displacement check '+fmt(avg.hipSpeed,2,' m/s')+' over the same contacts.');
   }
   q.push('Experimental measurements. Check against timing gates or radar.');
   say('quality',q.join(' · '));
-  $('ticks').replaceChildren();
-  for(const c of after){const el=document.createElement('i');el.style.left=c.t/clip.duration*100+'%';$('ticks').append(el)}
-  table();formatWarnings();refresh();
+  $('ticks').replaceChildren();$('contacts').replaceChildren();
+  for(const [i,c] of after.entries()){
+    const el=document.createElement('i');
+    el.style.left=100*(c.t-run.from)/(run.to-run.from)+'%';$('ticks').append(el);
+    const button=document.createElement('button');
+    button.textContent=i+1;button.setAttribute('aria-label','Landing '+(i+1)+' at '+fmt(c.t,3,' s'));
+    button.onclick=()=>goContact(i);$('contacts').append(button);
+  }
+  show('traces',!!after.length||!!path.length);
+  document.querySelector('.contactLine').hidden=!after.length;
+  show('chart',!!path.length||rows.some(r=>[r.shinDeg,r.trunkDeg,r.landingKneeDeg,r.lengthM].some(Number.isFinite)));
+  drawPlot();table();formatWarnings();refresh();
   scheduleAnalysis();
 }
-function drawPlot(){
-  const {path}=result;
-  plot($('chart'),path,$('curve').value,t=>{setTime(t);goViewer()});
-  const noAcceleration=path.length&&$('curve').value==='acc'&&!path.some(p=>Number.isFinite(p.acc));
-  say('profileText',noAcceleration?'Acceleration needs a longer track with a consistent scale.':path.length?'Estimated hip motion over time in seconds. Tap the curve to inspect a frame. Acceleration is sensitive to small tracking errors.':'A speed profile needs clear hip positions, a stable camera and a consistent scale. You can still review individual steps.');
+function showSpeeds(){
+  for(const [id,value] of [['meanSpeed',result.avg.speed],['topSpeed',result.peak?.speed]]){
+    const valueNode=document.createElement('strong'),other=document.createElement('span');
+    valueNode.textContent=formatSpeed(value);
+    if(Number.isFinite(value))other.textContent=metric()?fmt(kph(value),1,' km/h'):fmt(value,1,' m/s');
+    $(id).replaceChildren(valueNode,other);
+  }
+  say('columnUnit',speedLabel());
 }
-$('curve').onchange=drawPlot;
+$('speedUnit').onchange=()=>{
+  showSpeeds();$('distances').lastChild.querySelector('dd').textContent=formatSpeed(result.avg.hipSpeed);
+  drawPlot();table();refresh();
+};
+function goContact(i,support=false){
+  stopAction();selected=result.after[i];
+  const t=(support?result.forms[i]?.support?.t:null)??selected.t;
+  setTime(t+.05/run.fileHz);table();goViewer();
+}
+$('formStep').onchange=()=>goContact(num('formStep'));
+on('goTouch',()=>goContact(num('formStep')));
+on('goSupport',()=>goContact(num('formStep'),true));
+on('goPeak',()=>{
+  const {from,to}=result.peak;
+  stopAction();$('curve').value='speed';drawPlot();setTime((from+to)/2);goViewer();
+});
+function offset(value,reference){
+  return Math.abs(value)<1?'within 1% of '+reference:Math.abs(Math.round(value))+'% '+(value>0?'ahead of ':'behind ')+reference;
+}
+function formReading(i){
+  if(i<0)return;
+  $('formStep').value=i;
+  const f=result.forms[i];
+  $('goSupport').disabled=!f?.support;
+  const pass=f?.passMs;
+  const timing=pass==null?'':pass===0?' Knees passed on this frame.':
+    ' Knees passed about '+Math.round(Math.abs(pass))+' ms '+(pass<0?'before':'after')+' contact.';
+  say('touchText',f?'Swing knee '+offset(f.kneeGapPct,'the stance knee')+'.'+timing+
+    ' Landing ankle '+offset(f.anklePct,'the hips')+'.':'The legs or landing foot are unclear on this frame.');
+  const m=f?.support;
+  say('supportText',m?'Swing thigh '+fmt(Math.abs(m.thigh),0,'°')+(m.thigh<0?' back':' forward')+
+    ' from vertical, knee '+fmt(m.fold,0,'°')+'. Heel '+offset(m.heel,'the hips')+'.':
+    'No clear frame with the planted foot under the hips.');
+}
+function highlight(index){
+  for(const [i,button] of Array.from($('contacts').children).entries()){
+    button.setAttribute('aria-current',i===index?'true':'false');
+    $('ledger').children[i]?.classList.toggle('current',i===index);
+    $('ticks').children[i]?.classList.toggle('current',i===index);
+  }
+}
+function syncTimeline(t,mv){
+  const {rows,after}=result;
+  const u=clamp((t-run.from)/(run.to-run.from),0,1);
+  $('chart').style.setProperty('--pos',(u*100)+'%');
+  const index=after.findLastIndex(c=>c.t<=t+.5/run.fileHz);
+  if(shownStep!==index){
+    shownStep=index;highlight(index);formReading(Math.max(0,index));
+    const button=$('contacts').children[index],rail=$('contacts');
+    if(button&&rail.scrollWidth>rail.clientWidth){
+      const offset=button.offsetLeft-rail.scrollLeft;
+      if(offset<0||offset+button.offsetWidth>rail.clientWidth)rail.scrollLeft=button.offsetLeft-rail.clientWidth/2;
+    }
+  }
+  const point=mv&&Math.abs(mv.t-t)<.06*run.factor?mv:null;
+  say('motionReading',$('curve').value==='acc'?fmt(point?.acc,1,' m/s²'):formatSpeed(point?.speed));
+  const row=rows[index];
+  say('lengthReading',fmt($('lengthCurve').value==='stride'?row?.strideM:row?.lengthM,2,' m'));
+  say('angleReading',fmt(row?.[$('angleCurve').value],0,'°'));
+}
+function drawPlot(){
+  const {path,after,rows,peak}=result;
+  const acc=$('curve').value==='acc';
+  const base={from:run.from,to:run.to,factor:run.factor,contacts:after,onSeek:t=>{
+    stopAction();setTime(t);goViewer();
+  }};
+  const series=path.map(p=>({t:p.t,value:acc?p.acc:speedNumber(p.speed)}));
+  const byStep=field=>rows.map((r,i)=>({t:after[i].t,value:r[field]}));
+  plot($('motionPlot'),{...base,samples:series,continuous:true,peak:acc?null:peak,
+    unit:acc?'m/s²':speedLabel(),name:acc?'Hip acceleration':'Hip speed'});
+  const length=$('lengthCurve').value;
+  const angle=$('angleCurve').value;
+  plot($('lengthPlot'),{...base,samples:byStep(length==='stride'?'strideM':'lengthM'),
+    unit:'m',name:length==='stride'?'Stride length':'Step length'});
+  plot($('anglePlot'),{...base,samples:byStep(angle),unit:'degrees',name:$('angleCurve').selectedOptions[0].text+' at landing'});
+  $('axis').replaceChildren();
+  for(let i=0;i<=2;i++){
+    const span=document.createElement('span');
+    span.textContent=fmt(base.from+(base.to-base.from)*i/2,2,' s');
+    $('axis').append(span);
+  }
+  const hint=$('chart').hidden?'Choose a landing to inspect its frame.':
+    'File time. Dots show estimates at landing.'+(!acc&&peak?' Shading marks the fastest 0.5 s.':'')+
+    (acc?' Acceleration is sensitive to small tracking errors.':'');
+  say('profileText',hint);
+}
+for(const id of ['curve','lengthCurve','angleCurve'])$(id).onchange=()=>{drawPlot();refresh()};
 $('known').onchange=()=>{if(!$('known').reportValidity())$('known').value='';render()};
 $('startKind').onchange=()=>{
   const kind=$('startKind').value;
@@ -554,12 +704,13 @@ function table(){
     if(i>0&&run.usable&&!result.avg.rows[i-1].valid)row.classList.add('warning');
     const td=document.createElement('td'),b=document.createElement('button');
     b.textContent='Step '+(i+1)+(after[i].manual?' *':'');td.append(b);row.append(td);
-    for(const [value,d] of [[r.timeS,3],[r.lengthM,2],[r.intervalMs,0],[r.contactMs,0],[r.flightMs,0],[r.cadenceHz,2],[r.speedMps,2],[r.accelerationMps2,1],[r.shinDeg,0],[r.trunkDeg,0]]){
+    for(const [value,d] of [[r.timeS,3],[r.lengthM,2],[r.intervalMs,0],[r.contactMs,0],[r.flightMs,0],[r.cadenceHz,2],[speedNumber(r.speedMps),1],[r.accelerationMps2,1],[r.shinDeg,0],[r.trunkDeg,0]]){
       const cell=document.createElement('td');cell.textContent=fmt(value,d);row.append(cell);
     }
-    row.onclick=()=>{stopAction();selected=after[i];setTime(selected.t+.05/run.fileHz);table();goViewer()};
+    row.onclick=()=>goContact(i);
     ledger.append(row);
   }
+  highlight(shownStep);
   const editor=$('stepEditor');editor.replaceChildren();
   function button(label,fn){
     const b=document.createElement('button');b.textContent=label;b.className='minor';b.onclick=fn;editor.append(b);
@@ -584,7 +735,8 @@ on('add',()=>markContact());
 on('undo',()=>{if(history.length){stopAction();run.contacts=history.pop();selected=null;render()}});
 function round(k,v){return typeof v==='number'?+v.toFixed(4):v}
 on('export',()=>{
-  const keys=['step','timeS','lengthM','intervalMs','contactMs','flightMs','cadenceHz','speedMps','hipSpeedMps','accelerationMps2','shinDeg','trunkDeg','landingKneeDeg','swingKneeDeg'];
+  const keys=['step','timeS','lengthM','intervalMs','contactMs','flightMs','cadenceHz','speedMps','hipSpeedMps','accelerationMps2','shinDeg','trunkDeg','landingKneeDeg','swingKneeDeg',
+    'strideM','speedKph','kneeGapPct','kneePassMs','ankleOffsetPct','fullSupportFileS','swingThighDeg','supportSwingKneeDeg','swingHeelOffsetPct'];
   const {steps,splits,...meta}=result.data;
   const capture=clip.capture;
   const cameraData={sourceWidth:clip.w,sourceHeight:clip.h,
@@ -606,11 +758,12 @@ function stopReview(){
 }
 function analysisStatus(text,link,retry=false){
   say('aiStatus',text);show('aiStatus',!!text);
-  show('analysisJump',!!link);say('analysisJump',link?link+' ↓':'');
+  show('analysisJump',!!link);say('analysisJump',link||'');
   show('ask',retry);$('visualCheck').disabled=!!review;
 }
 on('analysisJump',()=>{
-  tab('overview');$('analysisReport').scrollIntoView({block:'start',behavior:'smooth'});
+  $('analysisReport').open=true;$('analysisReport').querySelector('summary').focus();
+  $('analysisReport').scrollIntoView({block:'start'});
 });
 on('copy',async()=>{
   const text=JSON.stringify(result.data,round,2);
@@ -822,7 +975,7 @@ on('liveStart',()=>{
     rec.onerror=()=>{clear();note('Recording failed. Choose an existing clip instead.')};
     rec.start();camera.started=performance.now();
     camera.settings=cameraSettings(camera.stream.getVideoTracks()[0]);
-    say('badge','● Recording');show('liveStart',false);show('liveStop');
+    say('badge','Recording');show('liveStart',false);show('liveStop');
     camera.limit=setTimeout(()=>{if(rec.state==='recording')rec.stop()},20000);
   }catch{clear();note('Recording is unavailable in this browser. Choose a saved video.') }
 });

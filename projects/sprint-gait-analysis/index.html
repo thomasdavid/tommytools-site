@@ -7,44 +7,41 @@
   <meta name="theme-color" content="#122531">
   <title>Sprint Gait Analysis — Tommy Tools</title>
   <link rel="icon" href="/611e7a94-79a0-4794-a9b9-d9aaa719858f.png">
-  <link rel="stylesheet" href="style.css?v=5">
-  <link rel="preload" href="../are-they-still-alive/fonts/anton.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="preload" href="../are-they-still-alive/fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
 </head>
 <body>
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
 <symbol id="film" viewBox="0 0 24 24"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="M16 10l5-3v10l-5-3"/></symbol>
 <symbol id="playIcon" viewBox="0 0 24 24"><path d="M6 4v16l13-8z" fill="currentColor"/></symbol>
 <symbol id="pauseIcon" viewBox="0 0 24 24"><path d="M7 5v14m10-14v14" stroke-width="4"/></symbol>
-<symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
 <symbol id="fileIcon" viewBox="0 0 24 24"><path d="M4 16v4h16v-4M7 9l5-5 5 5m-5-5v12"/></symbol>
-<symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="1"/><path d="M8 10V7a4 4 0 018 0v3m-4 4v3"/></symbol>
 <symbol id="stepIcon" viewBox="0 0 24 24"><path d="M5 5v14l10-7zM19 5v14"/></symbol>
 </defs></svg>
 <header><div class="wrap bar">
   <a href="/" class="brand"><b>TT</b>Tommy Tools</a>
-  <button class="link" id="guideBtn"><svg><use href="#film"/></svg> Filming guide</button>
+  <h1>Sprint gait analysis</h1>
+  <nav aria-label="Help"><button class="link" id="guideBtn">Filming guide</button><button class="link" id="methodBtn">Method</button></nav>
 </div></header>
 <main class="wrap">
-  <div class="intro"><h1>Sprint Gait Analysis</h1><span class="beta">Beta</span><p>Measure a start or a flying sprint from one side-on video.</p></div>
   <input type="file" id="file" accept="video/*,.mov,.mp4,.m4v,.webm" hidden>
   <div class="desk">
     <section class="viewer" aria-label="Video review" id="viewer">
-      <div id="poster" class="poster">
-        <img src="sprint.svg" alt="Side view illustration of a sprinter with hip, knee and ankle landmarks">
-        <span class="corner"><i></i> Side view</span>
-        <button id="sample" class="example">How it works</button>
-      </div>
+      <figure id="poster">
+        <img id="examplePose" src="sprint.svg?v=6#overlay" alt="Side view of a sprinter showing the trunk and knee angles">
+        <figcaption>Side view <label><input id="examplePoints" type="checkbox" checked> Pose overlay</label></figcaption>
+      </figure>
       <div id="player" hidden>
         <div class="screen" id="screen">
           <video id="video" muted playsinline preload="auto" disablepictureinpicture></video>
           <canvas id="canvas" aria-label="Runner landmarks and foot contacts"></canvas>
           <span id="badge" class="corner"></span>
-          <button id="zoom" hidden title="Zoom around the runner" aria-label="Zoom around the runner">2×</button>
+          <button id="zoom" hidden title="Zoom around the runner" aria-label="Zoom around the runner"></button>
           <span class="readout" id="readout"></span>
         </div>
         <div id="liveBtns" hidden><button id="liveStart" class="primary">Start recording</button><button id="liveStop" hidden>Stop &amp; review</button><button id="liveClose">Close camera</button></div>
         <div id="transport">
-          <div class="seekline"><input type="range" min="0" max="1" step="any" id="seek" value="0" aria-label="Video position"><div id="ticks"></div><div id="scanBand" hidden></div></div>
+          <div class="seekline"><div class="rail"><div id="scanBand" hidden></div><div id="ticks" aria-hidden="true"></div></div><input type="range" min="0" max="1" step="any" id="seek" value="0" aria-label="Video position"></div>
           <div class="controls">
             <button id="prev" title="Previous frame" aria-label="Previous frame"><svg class="back"><use href="#stepIcon"/></svg></button>
             <button id="play" aria-label="Play"><svg><use href="#playIcon"/></svg></button>
@@ -54,23 +51,44 @@
             <label id="bonesLabel"><input id="bones" type="checkbox" checked> Pose</label>
           </div>
         </div>
-        <div id="busy" hidden><div class="line"><strong id="progressMsg">Preparing…</strong><button class="link" id="cancel">Cancel</button></div><progress id="progress" max="1"></progress></div>
+        <div id="busy" hidden><div class="line"><strong id="progressMsg">Preparing…</strong><button class="link" id="cancel">Cancel</button></div><progress id="progress" max="1" aria-labelledby="progressMsg"></progress></div>
       </div>
+      <div id="action" hidden><span id="tip" role="status"></span><button class="link" id="stopAction">Cancel</button></div>
+      <section id="traces" hidden aria-label="Motion and contact timeline">
+        <div class="contactLine"><span>Landings</span><div id="contacts" role="group" aria-label="Go to landing"></div></div>
+        <div id="chart">
+          <div class="trace">
+            <select id="curve" aria-label="Motion metric"><option value="speed">Hip speed</option><option value="acc">Acceleration</option></select>
+            <output id="motionReading" for="seek curve" aria-live="off"></output><div class="graph" id="motionPlot"></div>
+          </div>
+          <div class="trace">
+            <select id="lengthCurve" aria-label="Distance metric"><option value="stride">Stride</option><option value="step">Step</option></select>
+            <output id="lengthReading" for="seek lengthCurve" aria-live="off"></output><div class="graph" id="lengthPlot"></div>
+          </div>
+          <div class="trace">
+            <select id="angleCurve" aria-label="Angle at landing"><option value="shinDeg">Shin</option><option value="trunkDeg">Trunk</option><option value="landingKneeDeg">Knee</option></select>
+            <output id="angleReading" for="seek angleCurve" aria-live="off"></output><div class="graph" id="anglePlot"></div>
+          </div>
+          <div id="axis" aria-hidden="true"></div>
+        </div>
+        <p id="profileText"></p>
+      </section>
     </section>
     <aside id="panel" class="panel">
       <div id="setup">
         <div class="line"><h2 id="setupTitle">New run</h2><button class="link" id="change" hidden>Change video</button></div>
         <div id="clipName" class="muted" hidden></div>
-        <label for="height">Athlete height</label>
-        <div class="field"><input id="height" type="number" placeholder="Enter height" min="80" max="250" step="0.1" inputmode="decimal" required><span>cm</span></div>
+        <p id="intro">Choose one side-on video of a start or a flying sprint.</p>
+        <div class="heightRow"><label for="height">Athlete height</label>
+        <div class="field"><input id="height" type="number" aria-label="Athlete height in centimetres" min="80" max="250" step="0.1" inputmode="decimal" required><span>cm</span></div></div>
         <div id="empty">
-          <p>Height sets the scale for speed and distance. No cones or track markings needed.</p>
+          <p>Height sets the scale for speed and stride length. No track markings needed.</p>
           <button class="primary" id="pick"><svg><use href="#fileIcon"/></svg>Choose video</button>
-          <button id="record" class="link"><svg><use href="#film"/></svg> Record a video</button>
+          <button id="record" class="minor"><svg><use href="#film"/></svg>Record video</button>
           <button id="range" class="link" hidden>Measure lane with AR</button>
           <p id="rangeStatus" hidden></p>
           <input type="file" id="camera" accept="video/*" capture="environment" hidden>
-          <p class="privacy"><svg><use href="#lock"/></svg>Video stays on your device. Optional AI analysis uses the measurements.</p>
+          <p class="privacy">Video is processed on this device. Optional AI analysis sends measurements to OpenAI.</p>
         </div>
         <div id="devicePanel" hidden>
           <h3 id="deviceHeading">Camera check</h3>
@@ -115,53 +133,44 @@
             </details>
             <label class="check" id="aiChoice"><input type="checkbox" id="autoReview" checked aria-describedby="aiPrivacy">Automatic AI analysis</label>
             <p id="aiPrivacy">Send height and measurements to OpenAI after analysis and edits. Video and images stay on this device.</p>
-            <button id="scan" class="primary">Analyse run <svg><use href="#arrow"/></svg></button>
+            <button id="scan" class="primary">Analyse run</button>
             <button id="manual" class="link">Mark steps manually</button>
           </div>
         </div>
       </div>
       <div id="summary" hidden>
         <div class="line"><h2 id="resultTitle">Run summary</h2><button class="link" id="reset">New run</button></div>
-        <div class="tiny" id="resultMeta"></div>
-        <div class="score"><strong id="meanSpeed">—</strong> <b id="unit">m/s</b><span id="scoreLabel">Average step speed</span></div>
+        <p id="resultMeta"></p>
         <dl id="numbers"></dl>
+        <div class="line sectionHead"><h3>Speed estimates</h3>
+          <select id="speedUnit" aria-label="Speed unit for video, plots and steps"><option value="mps">m/s</option><option value="kph">km/h</option></select>
+        </div>
+        <dl class="speeds">
+          <div><dt>Step average</dt><dd id="meanSpeed"></dd></div>
+          <div><dt>Top speed · 0.5 s</dt><dd id="topSpeed"></dd></div>
+        </dl>
+        <button id="goPeak" class="link" hidden></button><p id="peakNote"></p>
+        <dl id="distances"></dl>
+        <section id="checks">
+          <div class="line sectionHead"><h3>Form checks</h3><select id="formStep" aria-label="Review form at landing"></select></div>
+          <p id="formNote"></p>
+          <div id="touchCheck"><button class="link" id="goTouch">Knees at touchdown</button><p id="touchText"></p></div>
+          <div id="supportCheck"><button class="link" id="goSupport">Figure four at full support</button><p id="supportText"></p></div>
+        </section>
+        <div class="line bottom"><button id="edit" class="link">Edit setup</button><button id="jump" class="link">Review steps</button></div>
         <button id="analysisJump" class="link" hidden></button>
-        <div class="line bottom"><button id="edit" class="link">Edit setup</button><button id="jump" class="link">Review steps ↓</button></div>
       </div>
     </aside>
   </div>
   <div id="notice" role="status" hidden></div>
-  <div id="action" hidden><span id="tip"></span><button class="link" id="stopAction">Cancel</button></div>
-  <div id="homeNotes">
-    <section><h3>01 <span>Fix the camera</span></h3><p>Film from the side with a level phone. Keep the runner in view from head to toe without panning.</p></section>
-    <section><h3>02 <span>Capture the start</span></h3><p>Include a pause in the set position or film several complete steps at speed. Use 120 or 240 fps in good light.</p></section>
-    <section><h3>03 <span>Check the contacts</span></h3><p>Step through each landing, review your angles and see how cadence and step length change as you accelerate.</p></section>
-  </div>
   <section id="results" hidden>
-    <div class="tabs"><div class="tablist" aria-label="Report views">
-      <button data-tab="overview">Overview</button><button data-tab="steps">Steps</button>
-    </div><button id="export" class="link">Export CSV ↓</button></div>
+    <div class="tabs"><div role="group" class="tablist" aria-label="Report views">
+      <button data-tab="steps" aria-controls="steps">Steps</button><button data-tab="overview" aria-controls="overview">Start &amp; splits</button>
+    </div><button id="export" class="link">Export CSV</button></div>
     <div id="overview" class="tab">
-      <section id="analysisReport" aria-labelledby="insightTitle">
-        <div class="line"><h2 id="insightTitle">AI analysis</h2><span id="aiModel"></span></div>
-        <p id="aiStatus" role="status"></p>
-        <div id="feedback" aria-live="polite"></div>
-        <div class="line" id="insightActions">
-          <button class="minor" id="ask" hidden>Retry analysis</button>
-          <button class="link" id="copy">Copy measurements</button>
-          <details id="visualOption" hidden>
-            <summary>Optional visual check</summary>
-            <p>Up to three cropped frames and the measurements go to OpenAI. Crops may include other people. Only share images you have permission to send.</p>
-            <button class="minor" id="visualCheck">Send frames for analysis</button>
-          </details>
-        </div>
-        <textarea id="copyData" aria-label="Run measurements" hidden readonly></textarea>
-      </section>
       <div class="reportGrid">
         <div>
-          <div class="line"><h2>Run profile</h2><select id="curve" aria-label="Plot metric"><option value="speed">Speed · m/s</option><option value="acc">Acceleration · m/s²</option></select></div>
-          <div id="chart"></div><p id="profileText"></p>
-          <div class="line sub"><h2>Start analysis</h2>
+          <div class="line sub"><h2>Start</h2>
             <select id="startKind" aria-label="Review start type"><option value="blocks">Blocks</option><option value="three">3-point</option><option value="standing">Standing</option><option value="fly">Flying</option></select>
           </div>
           <p id="startNote"></p>
@@ -178,36 +187,56 @@
     </div>
     <div id="steps" class="tab" hidden>
       <div class="line"><h2>Foot contacts</h2><div class="actions"><button class="minor" id="add">+ Add touchdown</button><button class="link" id="undo">Undo</button></div></div>
-      <p id="stepNote"></p>
-      <div class="scroll"><table><thead><tr><th>Step</th><th>Landing<br>s</th><th>Length<br>m</th><th>Interval<br>ms</th><th>Contact<br>ms</th><th>Flight<br>ms</th><th>Rate<br>Hz</th><th>Speed<br>m/s</th><th>Accel.<br>m/s²</th><th>Shin<br>°</th><th>Trunk<br>°</th></tr></thead><tbody id="ledger"></tbody></table></div>
       <div id="stepEditor" class="actions"></div>
-      <p>Each row ends at a landing. Use the 2× control to check small landmarks. Contact and flight refer to the support and airborne phases that follow it. The shin angle is measured from the forward horizontal and trunk lean from vertical. A dash means insufficient evidence.</p>
+      <p id="stepNote"></p>
+      <div class="scroll" role="region" aria-label="Step data, scroll for more columns" tabindex="0"><table aria-label="Timing, distance and angles by step"><thead><tr><th>Step</th><th>Landing<br>s</th><th>Length<br>m</th><th>Interval<br>ms</th><th>Contact<br>ms</th><th>Flight<br>ms</th><th>Rate<br>Hz</th><th>Speed<br><span id="columnUnit">m/s</span></th><th>Accel.<br>m/s²</th><th>Shin<br>°</th><th>Trunk<br>°</th></tr></thead><tbody id="ledger"></tbody></table></div>
+      
+      <p>Each row ends at a landing. Contact and flight follow it. Step speed covers the preceding interval and can exceed the half-second hip speed. Shin angle is measured from the forward horizontal and trunk lean from vertical. A dash means insufficient evidence.</p>
     </div>
     <p id="quality"></p>
+      <details id="analysisReport">
+        <summary>AI analysis <span id="aiModel"></span></summary>
+        <p id="aiStatus" role="status"></p>
+        <div id="feedback" aria-live="polite"></div>
+        <div class="line" id="insightActions">
+          <button class="minor" id="ask" hidden>Retry analysis</button>
+          <button class="link" id="copy">Copy measurements</button>
+          <details id="visualOption" hidden>
+            <summary>Optional visual check</summary>
+            <p>Up to three cropped frames and the measurements go to OpenAI. Crops may include other people. Only share images you have permission to send.</p>
+            <button class="minor" id="visualCheck">Send frames for analysis</button>
+          </details>
+        </div>
+        <textarea id="copyData" aria-label="Run measurements" hidden readonly></textarea>
+      </details>
+
   </section>
-  <footer><span>Tommy Tools / Sports</span><button class="link" id="methodBtn">How we calculate results</button></footer>
+  <footer id="homeNotes"><p>Film at hip height with a steady phone. Keep both shoes in view and use 120 fps or higher in good light.</p></footer>
 </main>
-<dialog id="guide"><form method="dialog"><button aria-label="Close">×</button></form>
-  <h2>Filming guide</h2>
+<dialog id="guide" aria-labelledby="guideTitle"><form method="dialog"><button aria-label="Close">×</button></form>
+  <h2 id="guideTitle">Filming guide</h2>
   <h3>Keep the camera still</h3><p>Use a tripod near hip height, perpendicular to a straight, level running path. Use the normal lens. Avoid digital zoom, panning and ultra-wide distortion. Keep both feet visible throughout. For a race, select the athlete at the start of the section. Add another selection at a later frame to recover a lost track. Use broadcast mode for moving cameras or oblique views. Trim to a single shot.</p>
   <h3>Set the scale</h3><p>Enter standing height in centimetres. For the best scale, include a moment standing tall on the running path before the rep. Pause there and mark the crown and ground under Timing, camera and scale. The reference can be outside the selected run.</p>
   <h3>Record on this phone</h3><p>Allow camera access. Motion access is optional and helps check the phone angle and steadiness. The dotted line follows the lowest visible shoe. A level phone and a standing pose can give a rough camera height. On supported AR devices, measure the lane at the runner’s feet before recording. Keep the phone in place. These checks guide setup. Athlete height still sets the distance scale.</p>
   <h3>Choose a clip</h3><p>For acceleration, include at least half a second motionless before the start and as many steps as possible. In a grouped start, tap the hips then the ground underneath the shoes. For an upright athlete, choose Standing or Flying before analysis. For a flying run, aim for four to eight clear foot contacts. In good daylight, use 120 or 240 fps, with a fast shutter.</p>
   <h3>Check playback speed</h3><p>Use the original file. Keep Real time for a normal-speed file, even one recorded at 240 fps. If a 240 fps clip was exported at 30 fps with all frames preserved, choose ⅛ speed. Trim to a constant-speed section. Review playback controls do not change the calculation.</p>
 </dialog>
-<dialog id="method"><form method="dialog"><button aria-label="Close">×</button></form>
-  <h2>How it works</h2><p>The device samples small previews across the recording, then checks likely sprints with MediaPipe. The highlight includes a short margin for the set position and last step. If several runs appear, choose one and preview it. Only the selected section gets frame-by-frame tracking. The end marks the visible effort and may differ from a finish line.</p>
+<dialog id="method" aria-labelledby="methodTitle"><form method="dialog"><button aria-label="Close">×</button></form>
+  <h2 id="methodTitle">How it works</h2><p>The device samples small previews across the recording, then checks likely sprints with MediaPipe. The highlight includes a short margin for the set position and last step. If several runs appear, choose one and preview it. Only the selected section gets frame-by-frame tracking. The end marks the visible effort and may differ from a finish line.</p>
   <p>Mediabunny reads frame timestamps. If the browser needs help playing a short HEVC video, FFmpeg converts a temporary copy locally. These tools download from jsDelivr and Google.</p>
   <h3>AI analysis</h3><p>Automatic analysis sends your height, measurements, start type and recording quality indicators to OpenAI through Tommy Tools when the results are ready and after corrections. Turn it off before analysis to keep those data on this device. The video and filename stay local. Only the optional visual check sends cropped frames.</p>
   <h3>Camera and timing</h3><p>The scan estimates camera motion from the background. Fixed shots use the original positions. For small handheld movements, the tool aligns positions to the first frame while the overlay follows the original video. Zooms, cuts, sustained pans and unreliable alignment can prevent distance measurements. Check the suggested camera and run type under Timing, camera and scale. Timing assumes normal playback unless you choose a slow-motion factor.</p>
   <h3>Height and distance</h3><p>Automatic scale estimates standing height in pixels across frames using ear, shoulder, hip, knee and ankle distances, with 11% allowed for the crown and feet. This is an experimental proportion. A standing reference overrides it. Both methods assume constant depth and a level, side-on camera. A 3% scale error changes estimated distances and speeds by 3%.</p>
   <h3>Steps and strides</h3><p>Low, nearly stationary shoe positions suggest contacts. Review the first and last visible contact frames. To correct an angle, choose a step and mark the ankle and knee, or hips and shoulders, on that frame. A step runs between consecutive opposite-foot landings. A stride covers two steps. Average speed equals total valid step distance divided by total valid step time. Gaps and implausible intervals are excluded. The initial push is separate. In broadcast mode, mark landings by hand for cadence. Automatic contact detection assumes a fixed camera.</p>
   <h3>Angles and acceleration</h3><p>All angles are two-dimensional. Projection estimates the direction of hip travel around push-off, or early movement if push-off is unclear. Push angle uses ankle to hip. Both use the forward horizontal. A local fit over roughly 0.22 s smooths hip velocity, then a 0.31 s window estimates acceleration. Position errors are amplified by differentiation.</p>
+  <h3>Top speed</h3><p>Top speed is the fastest complete 0.5 seconds of estimated hip speed in this clip. The average weights samples by time and skips gaps. A short clip can miss your true maximum. Changes in scale, repeated frames and uncertain timestamps can hide the estimate. The speed selector changes the overlay, plot and step table. One m/s equals 3.6 km/h.</p>
+  <h3>Form checks</h3><p>These are side-view observations. They cannot show a knee crossing the body’s centre line. At touchdown we compare the knees along the direction of travel and the landing ankle with the hip midpoint. Offsets are percentages of standing height. Where continuous frames show one clear change in knee order, the timing is relative to touchdown and rounded to the closest frame.</p>
+  <p>For the figure four we look within ground contact for the frame where the middle of the planted shoe is closest to the hip vertical. We measure the swing thigh from downward vertical, the inside angle of its knee and the heel’s position relative to the hips. These checks draw on the <a href="https://simplifaster.com/articles/altis-kinogram-method/">ALTIS Kinogram Method</a> for upright sprinting. Starts have different mechanics. Individual positions vary and no angle is scored.</p>
   <h3>Time estimates</h3><p>Time starts at first visible movement. Distances use the hip midpoint relative to its starting position. A single exponential speed curve fits the tracked motion and assumes a top-speed plateau. It omits reaction time and fatigue. Treat longer estimates as scenarios, especially from short clips. Validate against independent timing before drawing conclusions.</p>
 </dialog>
 <div id="arOverlay" hidden>
   <span aria-hidden="true">+</span>
   <div><p role="status"></p><button class="primary">Use measurement</button><button class="minor">Cancel</button></div>
 </div>
-<script type="module" src="app.mjs?v=5"></script>
+<script type="module" src="app.mjs?v=6"></script>
 </body></html>

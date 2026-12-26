@@ -344,3 +344,77 @@ test('a change in visible size withholds acceleration without removing the speed
   assert(data.steps.every(s=>s.accelerationMps2===null));
   assert(data.hipSpeedMps>0);
 });
+import {peakSpeed,kph,formAt,strideAt} from '../projects/sprint-gait-analysis/review.mjs';
+test('top speed integrates half a second at capture time, including irregular frame times',()=>{
+  const flags={usable:true,hz:60};
+  const trace=Array.from({length:61},(_,i)=>{
+    const time=(i+Math.sin(i*Math.PI/2)*.3)/60;
+    return {time,t:10+time*4,speed:5+time*4};
+  });
+  const result=peakSpeed(trace,flags);
+  near(result.speed,8);near(result.from,12);near(result.to,14);near(kph(result.speed),28.8);
+  assert.equal(kph(null),null);
+  const spike=trace.map((p,i)=>({...p,speed:i===29?14:7}));
+  assert(peakSpeed(spike,flags).speed<7.4);
+  assert.equal(peakSpeed(trace.slice(0,27),flags),null);
+  for(const issue of ['repeated','approximateTimestamps','perspective','changing']){
+    assert.equal(peakSpeed(trace,{...flags,[issue]:true}),null);
+  }
+  assert.equal(peakSpeed(trace,{...flags,usable:false}),null);
+  assert.equal(peakSpeed(trace.filter((_,i)=>i<29||i>31),flags),null);
+  trace[30].speed=null;
+  assert.equal(peakSpeed(trace,flags),null);
+});
+test('a moving runner has the same clip peak at three frame rates and either heading',()=>{
+  for(const [rate,dir,factor] of [[30,1,1],[120,-1,1],[240,1,8]]){
+    const run=prepare(flying(rate,factor,dir),{fps:rate/factor,from:0,to:1.6*factor,ref:200,height:200,factor,mode:'fly'});
+    const {data,peak}=calculate(run);
+    near(peak.speed,8);near(data.peakHalfSecMps,8);near(data.peakHalfSecKph,28.8);
+    near((peak.to-peak.from)/factor,.5);
+    near(data.steps[2].strideM,3.2);
+  }
+});
+test('a stride needs two complete intervals and cannot include a block push or missing step',()=>{
+  const rows=[.8,1.3,1.6,null,1.8,1.9].map(lengthM=>({lengthM}));
+  assert.equal(strideAt(rows,1),null);near(strideAt(rows,2),2.9);
+  assert.equal(strideAt(rows,3),null);assert.equal(strideAt(rows,4),null);near(strideAt(rows,5),3.7);
+});
+function formSample(dir=1,factor=1){
+  const frames=[];
+  const point=(x,y)=>({x:300+x*dir,y,v:1});
+  for(let i=-8;i<=12;i++){
+    const f=body(300,i*.01*factor);
+    const p=f.points;
+    p[23]=p[24]=point((i-5)*2,100);
+    p[25]=point(5,150);p[26]=point(5+(i-2)*5,130);
+    p[27]=point(0,195);p[28]=point(-10,160);
+    p[29]=point(-12,200);p[31]=point(12,200);
+    p[30]=point(-15,160);p[32]=point(0,170);
+    frames.push(f);
+  }
+  return {run:{frames,hz:100,fileHz:100/factor,info:{dir,px:200},usable:true,precise:true,factor},mark:{t:0,off:.1*factor,x:300+12*dir,y:200}};
+}
+test('knee order and support are independent of direction and file slow motion',()=>{
+  for(const dir of [-1,1]){
+    const {run,mark}=formSample(dir,4);
+    const form=formAt(run,mark);
+    near(form.kneeGapPct,-5);near(form.passMs,20);near(form.support.t,.2);near(form.anklePct,5);
+    near(form.support.thigh,Math.atan2(20,30)*180/Math.PI);near(form.support.heel,-7.5);
+    // At support the knee-to-hip and knee-to-ankle vectors are
+    // (-20,-30) and (-30,30), mirrored horizontally for opposite travel.
+    near(form.support.fold,Math.acos(-300/Math.sqrt(1300*1800))*180/Math.PI);
+    const early=formAt(run,{...mark,t:.16});near(early.passMs,-20);
+    const simultaneous=formAt(run,{...mark,t:.08});near(simultaneous.passMs,0);
+  }
+});
+test('no grading from an obscured leg, missing toe-off or unreliable timing',()=>{
+  const {run,mark}=formSample();
+  assert.equal(formAt(run,{...mark,off:null}).support,null);
+  assert.equal(formAt({...run,precise:false},mark).passMs,null);
+  assert.equal(formAt({...run,changing:true},mark),null);
+  assert.equal(formAt({...run,repeated:true},mark),null);
+  assert.equal(formAt({...run,manual:true},mark),null);
+  run.frames[8].points[26].v=.08;assert.equal(formAt(run,mark),null);
+  run.frames[8].points[26].v=1;
+  run.frames[8].points[32]=run.frames[8].points[31];assert.equal(formAt(run,mark),null);
+});

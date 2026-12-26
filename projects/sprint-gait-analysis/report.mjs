@@ -1,4 +1,5 @@
 import {inspect,findContacts,classifyStart,poseAngles,shinAngle,startMetrics,nearest,summarise,motion,forecasts,quantile} from './analysis.mjs?v=2';
+import {reviewMetrics,kph} from './review.mjs?v=6';
 
 export const types={blocks:'Blocks',three:'3-point',standing:'Standing',fly:'Flying',unclear:'Unclear'};
 const ms=s=>Number.isFinite(s)?s*1000:null;
@@ -129,5 +130,15 @@ export function calculate(run,known){
     pushAngleDeg:launch?.pushAngle??null,pushMs:launch?ms(launch.pushTime):null,
     coverage,knownMaxMps:known,steps:rows,splits:(split?.entries||[]).filter(f=>f.time!=null)
     .map(f=>({metres:f.d,seconds:f.time,source:f.observed?'video':'model'}))};
-  return {data,rows,path,avg,split,launch,after,zero};
+  const review=reviewMetrics(run,{path,rows,after});
+  const {peak}=review;
+  Object.assign(data,{speedKph:kph(avg.speed),peakHalfSecMps:peak?.speed??null,peakHalfSecKph:kph(peak?.speed),
+    peakFromFileS:peak?.from??null,peakToFileS:peak?.to??null});
+  rows.forEach((row,i)=>{
+    const form=review.forms[i],support=form?.support;
+    Object.assign(row,{strideM:review.strides[i],speedKph:kph(row.speedMps),kneeGapPct:form?.kneeGapPct??null,
+      kneePassMs:form?.passMs??null,ankleOffsetPct:form?.anklePct??null,fullSupportFileS:support?.t??null,
+      swingThighDeg:support?.thigh??null,supportSwingKneeDeg:support?.fold??null,swingHeelOffsetPct:support?.heel??null});
+  });
+  return {data,rows,path,avg,split,launch,after,zero,...review};
 }

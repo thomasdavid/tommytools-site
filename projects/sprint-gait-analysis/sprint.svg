@@ -1,7 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 540" fill="none">
 <defs>
- <pattern id="grid" width="46" height="46" patternUnits="userSpaceOnUse"><path d="M46 0H0V46" stroke="#7192a1" opacity=".19"/><path d="M0 2v-4h2v4z" fill="#7090a2" opacity=".45"/></pattern>
- <linearGradient id="tail"><stop stop-color="#f86131" stop-opacity="0"/><stop offset="1" stop-color="#f86131" stop-opacity=".85"/></linearGradient>
+ <style>#overlay{display:none}#overlay:target{display:inline}</style>
  <g id="runner">
  <g fill="#b53a20">
   <path d="M529 134 Q549 136 574 164L615 207 Q635 184 665 138L672 116L685 104Q690 103 689 112L686 120L702 111Q715 104 711 117L691 142L680 150Q644 243 617 244Q605 247 573 221L525 189Z"/>
@@ -23,16 +22,17 @@
  </g>
  <g id="joint"><circle r="7" stroke="#142932" stroke-width="2.5" fill="#fbfcf4"/><circle r="2" fill="#182d37"/></g>
 </defs>
-<path fill="#102531" d="M0 0h920v540H0z"/><path d="M0 0h920v540H0z" fill="url(#grid)"/>
-<g opacity=".55" fill="url(#tail)"><path d="M68 104L553 99v6H68ZM0 211L421 198v10H0ZM47 321L415 315v8H47ZM0 266L493 251v17H0ZM252 385L547 381v3H252Z"/></g>
-<path d="M0 441h920M0 449h920" stroke="#7192a1" opacity=".5"/><path d="M0 451h920" stroke="#8fa9b3" stroke-width="7" stroke-dasharray="1 22" opacity=".6"/>
-<g opacity=".09"><use href="#runner" x="-161"/></g><g opacity=".2"><use href="#runner" x="-83"/></g>
+<path fill="#122934" d="M0 0h920v540H0z"/>
+<path d="M45 458h830M45 443h830" stroke="#68828a" stroke-width="1.5"/>
+<path d="M45 436v-28M45 89V61h28M847 61h28v28M875 408v28" stroke="#90aab2" stroke-width="2.5"/>
 <use href="#runner"/>
+<g id="overlay">
 <g stroke="#fffcdf" stroke-width="3" stroke-linejoin="round" opacity=".92">
  <path d="M572 93L512 149L472 267L619 244L546 388L611 417M512 149L405 194L456 248"/>
  <path stroke-dasharray="6 4" opacity=".72" d="M512 149L614 224L673 141M472 267L378 329L254 282L216 337"/>
 </g>
 <g><use href="#joint" x="572" y="93"/><use href="#joint" x="512" y="149"/><use href="#joint" x="472" y="267"/><use href="#joint" x="619" y="244"/><use href="#joint" x="546" y="388"/><use href="#joint" x="611" y="417"/><use href="#joint" x="405" y="194"/><use href="#joint" x="456" y="248"/><use href="#joint" x="378" y="329"/><use href="#joint" x="254" y="282"/><use href="#joint" x="614" y="224"/><use href="#joint" x="673" y="141"/><use href="#joint" x="216" y="337"/></g>
-<g stroke="#ffdd8e" stroke-width="2"><path d="M472 266V86M616 244H818" stroke-dasharray="3 6"/><path d="M472 184A83 83 0 0 1 499 188M567 252A53 53 0 0 0 595 291" stroke-width="4"/><path d="M594 291L665 311H757"/></g>
-<g fill="#fff1d2" font-family="monospace" font-size="24" font-weight="bold"><text x="426" y="174">19°</text><text x="716" y="302">54°</text></g>
+<g stroke="#ffdf90" stroke-width="2"><path d="M472 266V86" stroke-dasharray="5 6"/><path d="M472 184A83 83 0 0 1 499 188M567 252A53 53 0 0 0 595 291" stroke-width="5"/><path d="M484 181L410 115H262M588 281L656 323H800"/></g>
+<g fill="#fff3d4" font-family="system-ui,sans-serif" font-size="26" font-weight="550"><text x="260" y="101">Trunk lean</text><text x="654" y="309">Knee angle</text></g>
+</g>
 </svg>

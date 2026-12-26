@@ -8,7 +8,7 @@ export function pointOnVideo(canvas,event) {
   return x>=0 && x<=canvas.width && y>=0 && y<=canvas.height ? {x,y}:null;
 }
 
-export function paint(canvas,{image,points,dir=1,show=true,mark,pin,landing,step,atTouchdown}){
+export function paint(canvas,{image,points,dir=1,show=true,mark,pin,landing,step,atTouchdown,fullSupport}){
   const c=canvas.getContext('2d'), w=canvas.width, h=canvas.height;
   const zoom=canvas.getBoundingClientRect().width/(canvas.clientWidth||1)||1;
   const k=Math.max(.65,w/Math.max(470,Math.min(canvas.clientWidth||730,860)),h/670)/Math.sqrt(zoom);
@@ -47,7 +47,14 @@ export function paint(canvas,{image,points,dir=1,show=true,mark,pin,landing,step
     const hip={x:(p[23].x+p[24].x)/2,y:(p[23].y+p[24].y)/2};
     const shoulder={x:(p[11].x+p[12].x)/2,y:(p[11].y+p[12].y)/2};
     c.setLineDash([3*k,3*k]);line(hip,{x:hip.x,y:hip.y-Math.hypot(hip.x-shoulder.x,hip.y-shoulder.y)},'#fff',1.25);c.setLineDash([]);
-    if(!atTouchdown?.trunk)label(shoulder,'Trunk '+Math.round(angles.lean)+'°',-dir*27);
+    if(!atTouchdown?.trunk&&!fullSupport)label(shoulder,'Trunk '+Math.round(angles.lean)+'°',-dir*27);
+    if(fullSupport){
+      const {leg,thigh}=fullSupport;
+      const a=p[24-leg],b=p[26-leg],down={x:a.x,y:a.y+Math.hypot(a.x-b.x,a.y-b.y)};
+      c.setLineDash([3*k,3*k]);line(a,down,'#fff',1.25);c.setLineDash([]);
+      line(a,b,'#fff',2);
+      label(a,'Thigh '+Math.round(thigh)+'°',-dir*27);
+    }
     for(const [s,value] of angles.knee.entries()){
       if(value==null)continue;
       const pivot=p[25+s],a=p[23+s],b=p[27+s];
@@ -87,26 +94,55 @@ export function paint(canvas,{image,points,dir=1,show=true,mark,pin,landing,step
   return angles;
 }
 
-export function plot(target,path,metric,onSeek){
-  target.replaceChildren();
-  const samples=path.filter(f=>Number.isFinite(f[metric]));
-  if(samples.length<4)return;
-  const values=samples.map(p=>p[metric]);
-  const low=Math.min(Math.floor(Math.min(...values)),0),high=Math.max(1,Math.ceil(Math.max(...values)));
-  const max=path.at(-1).time || 1;
-  const x=t=>42+t/max*526, y=v=>172-(v-low)/(high-low)*148;
-  const parts=['<svg viewBox="0 0 588 211" role="img" aria-label="Estimated hip '+(metric==='acc'?'acceleration':'speed')+' by time">'];
-  for(let i=0;i<=4;i++){
-    const v=low+(high-low)*i/4;
-    parts.push('<path d="M42 '+y(v)+'h526" stroke="#ced9d8" stroke-width="1"/><text x="33" text-anchor="end" y="'+(y(v)+4)+'">'+Number(v.toFixed(1))+'</text>');
-    parts.push('<text x="'+x(max*i/4)+'" text-anchor="middle" y="196">'+(max*i/4).toFixed(2)+'</text>');
+// Each trace covers exactly the analysed range in file time, including
+// untracked sections. Use vector strokes and HTML labels at phone widths.
+export function plot(target,{samples,from,to,factor,contacts,continuous,peak,unit,name,onSeek}){
+  target.replaceChildren();target.onclick=null;
+  target.removeAttribute('role');target.removeAttribute('aria-label');
+  const valid=samples.filter(p=>Number.isFinite(p.value));
+  if(!valid.length){
+    target.textContent='Unavailable';
+    target.classList.add('missing');
+    return;
   }
-  let d='';
-  for(const [i,p] of samples.entries()) d+=(!i||p.time-samples[i-1].time>.115?'M':'L')+x(p.time).toFixed(2)+' '+y(p[metric]).toFixed(2);
-  parts.push('<path d="'+d+'" stroke="#0a6272" fill="none" stroke-width="3"/><path id="cursor" stroke="#ed5724" d="M42 20v152" stroke-width="2"/></svg>');
+  target.classList.remove('missing');
+  const values=valid.map(p=>p.value);
+  const low=Math.min(Math.floor(Math.min(...values)),0);
+  const high=Math.max(1,Math.ceil(Math.max(...values)));
+  const x=t=>1000*clamp((t-from)/(to-from),0,1);
+  const y=v=>53-(v-low)/(high-low)*45;
+  const parts=['<svg viewBox="0 0 1000 60" preserveAspectRatio="none" aria-hidden="true">'];
+  if(peak)parts.push('<rect x="'+x(peak.from)+'" width="'+(x(peak.to)-x(peak.from))+'" height="60" class="peak"/>');
+  for(const c of contacts)parts.push('<path d="M'+x(c.t)+' 0v60" class="grid"/>');
+  parts.push('<path d="M0 '+y(0)+'H1000" class="base"/>');
+  let d='',prev;
+  for(const point of samples){
+    if(!Number.isFinite(point.value)){prev=null;continue}
+    const connect=prev&&continuous&&(point.t-prev.t)/factor<.085;
+    const pos=x(point.t).toFixed(2),level=y(point.value).toFixed(2);
+    if(continuous)d+=(connect?'L':'M')+pos+' '+level;
+    else d+='M'+pos+' '+y(0)+'V'+level;
+    prev=point;
+  }
+  parts.push('<path class="series" d="'+d+'"/></svg>');
   target.innerHTML=parts.join('');
+  if(!continuous||valid.length===1){
+    for(const point of valid){
+      const dot=document.createElement('i');
+      dot.style.left=x(point.t)/10+'%';dot.style.top=y(point.value)/.6+'%';
+      target.append(dot);
+    }
+  }
+  for(const v of [high,low]){
+    const label=document.createElement('span');
+    label.textContent=v;target.append(label);
+  }
+  target.setAttribute('role','img');
+  target.setAttribute('aria-label',name+' from '+Number(Math.min(...values).toFixed(1))+' to '+Number(Math.max(...values).toFixed(1))+' '+unit+'. Use the video timeline to inspect values.');
   target.onclick=e=>{
     const rect=target.getBoundingClientRect();
-    onSeek(path[0].t+clamp(((e.clientX-rect.left)*588/rect.width-42)/526,0,1)*(path.at(-1).t-path[0].t));
+    const t=from+clamp((e.clientX-rect.left)/rect.width,0,1)*(to-from);
+    if(continuous)onSeek(t);
+    else onSeek(valid.reduce((a,b)=>Math.abs(a.t-t)<=Math.abs(b.t-t)?a:b).t);
   };
 }

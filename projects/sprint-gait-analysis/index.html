@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#122531">
   <title>Sprint Gait Analysis — Tommy Tools</title>
   <link rel="icon" href="/611e7a94-79a0-4794-a9b9-d9aaa719858f.png">
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="style.css?v=10">
   <link rel="preload" href="../are-they-still-alive/fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
 </head>
 <body>
@@ -113,7 +113,7 @@
       <div id="setup">
         <div class="line"><h2 id="setupTitle">New run</h2><button class="link" id="change" hidden>Change video</button></div>
         <div id="clipName" class="muted" hidden></div>
-        <p id="intro">Choose one side-on video of a start or a flying sprint.</p>
+        <p id="intro">Enter your height and choose a side-on video. Analysis starts automatically.</p>
         <div class="heightRow"><label for="height">Athlete height</label>
         <div class="field"><input id="height" type="number" aria-label="Athlete height in centimetres" min="80" max="250" step="0.1" inputmode="decimal" required><span>cm</span></div></div>
         <div id="empty">
@@ -123,7 +123,6 @@
           <button id="range" class="link" hidden>Measure lane with AR</button>
           <p id="rangeStatus" hidden></p>
           <input type="file" id="camera" accept="video/*" capture="environment" hidden>
-          <p class="privacy">Video is processed on this device. Optional AI analysis sends measurements to OpenAI.</p>
         </div>
         <div id="devicePanel" hidden>
           <h3 id="deviceHeading">Camera check</h3>
@@ -151,6 +150,7 @@
               <button id="confirmWindow" class="link" hidden>Use this section</button>
               <progress id="autoProgress" max="1" aria-label="Scanning for a sprint"></progress>
             </div>
+            <div id="runnerChoices" hidden></div>
             <div id="targetTools"><button id="choose" class="minor">Select athlete</button><button id="clearTarget" class="link" hidden>Clear selection</button></div>
             <div class="muted" id="targetNote">Multiple runners? Pause just before the start and select one.</div>
             <div id="fpsField" hidden><label for="fps">Frames per file second</label><input id="fps" type="number" value="30" min="10" max="480"></div>
@@ -169,11 +169,19 @@
               <p id="scaleNote">Automatic scale uses body proportions. For a better reference, pause on the athlete standing upright at the same distance.</p>
               <div class="line"><button class="link" id="calibrate">Mark standing height</button><button class="link" id="clearScale" hidden>Clear</button></div>
             </details>
-            <label class="check" id="aiChoice"><input type="checkbox" id="autoReview" checked aria-describedby="aiPrivacy">Automatic AI analysis</label>
-            <p id="aiPrivacy">Send height and measurements to OpenAI after analysis and edits. Video and images stay on this device.</p>
             <button id="scan" class="primary">Analyse run</button>
             <button id="manual" class="link">Mark steps manually</button>
           </div>
+        </div>
+        <div id="automation">
+          <label class="check" id="aiChoice"><input type="checkbox" id="autoReview" checked aria-describedby="aiPrivacy">Automatic AI analysis</label>
+          <p id="aiPrivacy">OpenAI checks joint positions and timing, then reviews height and measurements. Video stays on this device.</p>
+          <details id="scanOptions">
+            <summary>Scan options</summary>
+            <label class="check"><input type="checkbox" id="autoTrack" checked>Start tracking automatically</label>
+            <label class="check" id="shareChoice"><input type="checkbox" id="shareFrames" aria-describedby="framePrivacy" autocomplete="off">Include up to 12 small frames</label>
+            <p id="framePrivacy">For this video only. Frames can help OpenAI see starting blocks and other runners. Only share images you have permission to send.</p>
+          </details>
         </div>
       </div>
       <div id="summary" hidden>
@@ -281,15 +289,16 @@
   <h3>Keep the camera still</h3><p>Use a tripod near hip height, perpendicular to a straight, level running path. Use the normal lens. Avoid digital zoom, panning and ultra-wide distortion. Keep both feet visible throughout. For a race, select the athlete at the start of the section. Add another selection at a later frame to recover a lost track. Use broadcast mode for moving cameras or oblique views. Trim to a single shot.</p>
   <h3>Set the scale</h3><p>Enter standing height in centimetres. For the best scale, include a moment standing tall on the running path before the rep. Pause there and mark the crown and ground under Timing, camera and scale. The reference can be outside the selected run.</p>
   <h3>Record on this phone</h3><p>Allow camera access. Motion access is optional and helps check the phone angle and steadiness. The dotted line follows the lowest visible shoe. A level phone and a standing pose can give a rough camera height. On supported AR devices, measure the lane at the runner’s feet before recording. Keep the phone in place. These checks guide setup. Athlete height still sets the distance scale.</p>
-  <h3>Choose a clip</h3><p>For acceleration, include at least half a second motionless before the start and as many steps as possible. In a grouped start, tap the hips then the ground underneath the shoes. For an upright athlete, choose Standing or Flying before analysis. For a flying run, aim for four to eight clear foot contacts. In good daylight, use 120 or 240 fps, with a fast shutter.</p>
-  <h3>Check playback speed</h3><p>Use the original file. Keep Real time for a normal-speed file, even one recorded at 240 fps. If a 240 fps clip was exported at 30 fps with all frames preserved, choose ⅛ speed. Trim to a constant-speed section. Review playback controls do not change the calculation.</p>
+  <h3>Choose a clip</h3><p>For acceleration, include at least half a second motionless before the start. In a group, choose the runner in the preview or tap their hips and then the ground under their shoes. For upright sprinting, aim for four to eight clear foot contacts. In good daylight, use 120 or 240 fps, with a fast shutter.</p>
+  <h3>Check playback speed</h3><p>The scan estimates real time, ½, ¼ or ⅛ speed from edits, early movement and the rhythm of the legs. File fps alone cannot establish slow motion. An estimate can be wrong, especially after export. Check File plays at in Edit setup if you know the original speed. For speed changes, trim to a constant-speed section and set its speed. The player control only changes how you watch.</p>
 </dialog>
 <dialog id="method" aria-labelledby="methodTitle"><form method="dialog"><button aria-label="Close">×</button></form>
-  <h2 id="methodTitle">How it works</h2><p>The device samples small previews across the recording, then checks likely sprints with MediaPipe. The highlight includes a short margin for the set position and last step. If several runs appear, choose one and preview it. Only the selected section gets frame-by-frame tracking. The end marks the visible effort and may differ from a finish line.</p>
+  <h2 id="methodTitle">How it works</h2><p>The device samples small previews across the recording, then checks likely sprints with MediaPipe. The highlight includes a short margin for the set position and last step. For several runs, the longest detected travel is selected. Use Edit setup to switch runs. Only the selected section gets frame-by-frame tracking. The end marks the visible effort and may differ from a finish line.</p>
   <p>Mediabunny reads frame timestamps. If the browser needs help playing a short HEVC video, FFmpeg converts a temporary copy locally. These tools download from jsDelivr and Google.</p>
-  <h3>AI analysis</h3><p>Automatic analysis sends your height, measurements, start type and recording quality indicators to OpenAI through Tommy Tools when the results are ready and after corrections. Turn it off before analysis to keep those data on this device. The video and filename stay local. Only the optional visual check sends cropped frames.</p>
+  <h3>AI analysis</h3><p>Before tracking, OpenAI checks up to 12 timed poses from the strongest candidate for runner count, camera motion, sprint phase, start type and playback speed. The server draws the poses. To include small video frames instead, opt in under Scan options before choosing a file. Without images, starting blocks are inferred from posture. The app uses local detection if the service is unavailable.</p>
+  <p>After tracking and corrections, OpenAI reviews height, measurements and recording quality. The separate visual check sends cropped frames on request. Turn off automatic AI analysis before choosing a video to keep measurements local. Video files and filenames stay on this device.</p>
   <h3>Camera and timing</h3><p>The scan estimates camera motion from the background. Fixed shots use the original positions. For small handheld movements, the tool aligns positions to the first frame while the overlay follows the original video. Zooms, cuts, sustained pans and unreliable alignment can prevent distance measurements. Check the suggested camera and run type under Timing, camera and scale.</p>
-  <h3>Slow motion</h3><p>Some exported starts look slow even at 30 fps. A full-length audio edit can suggest a playback speed. Check the file speed against the original before analysing. For clips with speed changes, trim to one constant speed. The player’s review speed only affects playback.</p>
+  <h3>Slow motion</h3><p>The scan compares the timing of the launch and leg movements with file edits and the AI estimate. The tracker checks the rhythm again for the selected runner. Playback and all times and speeds derived from it can be wrong, especially on short clips. Check against the original if available. If the evidence conflicts, the app keeps the positions and hides timing until you confirm the speed.</p>
   <h3>Laser gates</h3><p>Compare the same section on video and the gate timer. Video distance uses the horizontal movement of the hips and the height scale. Average speed divides each distance by its own elapsed time. The multiplier is gate spacing divided by video distance. Use several similar runs to estimate a correction and test it on separate runs. A gate split cannot verify peak speed.</p>
   <h3>Height and distance</h3><p>Automatic scale estimates standing height in pixels across frames using ear, shoulder, hip, knee and ankle distances, with 11% allowed for the crown and feet. This is an experimental proportion. A standing reference overrides it. Both methods assume constant depth and a level, side-on camera. A 3% scale error changes estimated distances and speeds by 3%.</p>
   <p>The scale check compares the middle 80% of estimated heights and the average speeds from shoes and hips over matching intervals. Both speeds use the same height. A consistent scale can still be wrong. To check absolute speed, compare the same section of the same run with timing gates. Compare the fastest half-second with radar over that same half-second.</p>
@@ -310,5 +319,5 @@
   <span aria-hidden="true">+</span>
   <div><p role="status"></p><button class="primary">Use measurement</button><button class="minor">Cancel</button></div>
 </div>
-<script type="module" src="app.mjs?v=9"></script>
+<script type="module" src="app.mjs?v=10"></script>
 </body></html>

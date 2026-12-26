@@ -8,7 +8,7 @@ export function pointOnVideo(canvas,event) {
   return x>=0 && x<=canvas.width && y>=0 && y<=canvas.height ? {x,y}:null;
 }
 
-export function paint(canvas,{image,points,dir=1,show=true,mark,pin,landing,step,atTouchdown,fullSupport,atToe,atPeak,groundSlope=0,touchdownOnly=false}){
+export function paint(canvas,{image,points,dir=1,show=true,mark,pin,targets,landing,step,atTouchdown,fullSupport,atToe,atPeak,groundSlope=0,touchdownOnly=false}){
   const c=canvas.getContext('2d'), w=canvas.width, h=canvas.height;
   const zoom=canvas.getBoundingClientRect().width/(canvas.clientWidth||1)||1;
   const k=Math.max(.65,w/Math.max(470,Math.min(canvas.clientWidth||730,860)),h/670)/Math.sqrt(zoom);
@@ -34,6 +34,11 @@ export function paint(canvas,{image,points,dir=1,show=true,mark,pin,landing,step
     c.fillStyle='#0a1c26ed';c.fillRect(x,y,width,height-1);
     c.fillStyle=color;c.fillText(text,x+5*k,y+14*k);
   }
+  targets?.forEach(({x,y},i)=>{
+    const point={x:x*w,y:y*h};
+    dot(point,3,'#ffb767');
+    label(point,String(i+1),x>.5?-16:16);
+  });
   const p=points;
   const angles=poseAngles(p,dir);
   if(show&&angles){

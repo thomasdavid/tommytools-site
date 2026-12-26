@@ -1,9 +1,9 @@
 import {clamp,nearest,poseAngles} from './analysis.mjs?v=9';
-import {frameLimit,readClip,scanVideo,analyseClip,contactSheet,seek,createPose,waitVideo} from './video.mjs?v=9';
+import {frameLimit,readClip,scanVideo,analyseClip,contactSheet,seek,createPose,waitVideo} from './video.mjs?v=10';
 import {cameras} from './camera.mjs';
 import {cameraSettings,cameraLabel,phoneMotion,motionSummary,levelLabel,bodyGuide,rangeLabel,measureLane} from './capture.mjs';
-import {prepare,calculate,types,measuredAngle,gateComparison} from './report.mjs?v=9';
-import {pointOnVideo,paint,plot,drawShinStep} from './draw.mjs?v=9';
+import {prepare,calculate,types,measuredAngle,gateComparison} from './report.mjs?v=10';
+import {pointOnVideo,paint,plot,drawShinStep} from './draw.mjs?v=10';
 import {kph} from './review.mjs?v=7';
 import {mechanicsFields} from './mechanics.mjs?v=7';
 import {prepareView,showForm,markPhase} from './form-view.mjs?v=7';
@@ -34,6 +34,13 @@ let analysisKey=null,reviewTimer=null;
 const analysisCache=new Map();
 let reading=null,finder=null,previewTo=null;
 let lane=null;
+const phases={acceleration:'Acceleration',transition:'Acceleration to upright',upright:'Upright running'};
+const driving=()=>run.start.kind!=='fly'||run.start.auto&&['acceleration','transition'].includes(run.phase);
+$('autoReview').onchange=()=>{
+  if(!$('autoReview').checked)$('shareFrames').checked=false;
+  $('shareFrames').disabled=!$('autoReview').checked;
+  show('framePrivacy',$('autoReview').checked);
+};
 function magnify(point){
   if(zoom===1){
     video.style.transform=canvas.style.transform='';centre=null;return;
@@ -72,6 +79,8 @@ function mode(state){
   if(done)show('scanBand',false);
   show('poster',!has);show('player',has);show('homeNotes',!has);
   show('setup',!done);show('empty',!has);show('summary',done);show('results',done);
+  show('automation',!busy&&!cam);
+  show('shareChoice',!has);show('framePrivacy',!has&&$('autoReview').checked);
   show('loaded',has&&!cam);show('change',state==='setup');show('clipName',has);
   show('zoom',done);show('transport',has&&!cam&&!busy);show('busy',busy);show('liveBtns',cam);
   $('setup').inert=busy;
@@ -134,7 +143,8 @@ function refresh(t=video.currentTime){
   const fullSupport=support&&f&&Math.abs(f.t-support.t)<.45/run.fileHz?support:null;
   const atTouchdown=landing&&Math.abs(t-landing.t)<.5/run.fileHz?{...landing,shin:result.shins[step-1]}:null;
   paint(canvas,{points:f?.points,dir:result?.shinDir??run?.info.dir,show:$('bones').checked,landing,step,atTouchdown,fullSupport,
-    groundSlope:result?.ground.slope,touchdownOnly:!!run&&run.start.kind!=='fly',
+    groundSlope:result?.ground.slope,touchdownOnly:!!run&&driving(),
+    targets:visibleTargets(t),
     atToe:atToe?sequence.toe:null,atPeak:atPeak?sequence.front:null,mark:a,pin:pin&&Math.abs(pin.t-t)<.1?pin:null});
   const inRange=run&&t>=run.from-.001&&t<=run.to+.002;
   const phase=fullSupport?' · Support':atTouchdown?' · Landing':atToe?' · Toe-off':atPeak?' · Front peak':'';
@@ -223,6 +233,8 @@ $('viewer').ondrop=e=>{
   if(file&&!pending&&!live)openFile(file);
 };
 async function openFile(file,capture=null){
+  const shareFrames=$('shareFrames').checked&&$('autoReview').checked;
+  $('shareFrames').checked=false;
   clear();
   lane=null;
   const id=generation;
@@ -254,12 +266,14 @@ async function openFile(file,capture=null){
     mode('setup');updateSetup();refresh(0);updatePlay();goViewer();
     note(clip.unknown?'Check the frame rate before analysing.':'');
     scanning=true;
-    await findRun(job,prepared);
+    await findRun(job,prepared,shareFrames);
   }catch(e){if(id===generation){clear();note(e.message)}}
   finally{if(!scanning)prepared.then(model=>model?.close())}
 }
 function setScanning(active){
   show('autoProgress',active);
+  $('autoReview').disabled=active;
+  if(active)show('runnerChoices',false);
   for(const id of ['scan','manual','choose'])$(id).disabled=active;
   $('more').inert=active;
   $('slowTiming').inert=active;
@@ -282,7 +296,17 @@ function selectRun(index){
   updateSetup();
   setTime(found.preview);
 }
-$('runPick').onchange=()=>selectRun(num('runPick'));
+$('runPick').onchange=()=>{selectRun(num('runPick'));autoAnalyse()};
+function autoAnalyse(){
+  if(!clip||run||finder||pending||clip.needsTrim||clip.unknown||!$('autoTrack').checked||
+      !clip.finding||clip.finding.multiple&&!pins.length)return;
+  if(!$('height').validity.valid){
+    clip.waiting=true;note('Enter athlete height to start tracking.');return;
+  }
+  clip.waiting=false;
+  analyse(false);
+}
+$('height').onchange=()=>{if(clip?.waiting)autoAnalyse()};
 function finishScan(found,message){
   finder=null;setScanning(false);
   clip.runs=found?.runs||[];
@@ -295,7 +319,7 @@ function finishScan(found,message){
   updateSetup();
   if(found?.preview!=null)setTime(found.preview);
 }
-async function findRun(job=new AbortController(),prepared=null){
+async function findRun(job=new AbortController(),prepared=null,shareFrames=false){
   if(!clip||run||pins.length||finder||pending)return;
   video.pause();stopAction();
   finder=job;
@@ -315,10 +339,17 @@ async function findRun(job=new AbortController(),prepared=null){
     const found=await scanVideo(clip,video,(f,label)=>{
       if(job!==finder)return;
       latest=f;lastProgress=performance.now();
+      if(f>=.92){
+        clearTimeout(timer);timer=setTimeout(timeout,21000);
+        say('autoNote',shareFrames?'Checking small video frames with OpenAI':'Checking timed poses with OpenAI');
+      }
       $('autoProgress').value=f;
       if($('autoTitle').textContent!==label)say('autoTitle',label);
-    },job.signal,prepared,num('factor')||1);
-    if(job===finder)finishScan(found);
+    },job.signal,prepared,clip.rateChosen?num('factor'):1,{ai:$('autoReview').checked,shareFrames});
+    if(job===finder){
+      finishScan(found);
+      if(prepared)autoAnalyse();
+    }
   }catch{
     if(job===finder)finishScan(null,'Preview unavailable.');
   }finally{clearTimeout(timer)}
@@ -330,21 +361,54 @@ on('scanAction',()=>{
   $('more').open=true;$('from').focus();
 });
 const speedName=factor=>$('factor').querySelector('option[value="'+factor+'"]').textContent;
+function timingLabel(timing){
+  if(timing?.uncertain)return timing.source==='variable'?'Variable speed':'Speed uncertain';
+  const source={motion:'motion estimate',ai:'AI and motion estimate',edit:'file edit estimate',manual:'set by you',recorded:'recorded'};
+  const label=source[timing?.source];
+  return speedName(timing?.factor||1)+(label?' ('+label+')':'');
+}
+function rateInfo(){
+  if(clip.rateChosen)return {factor:num('factor'),source:'manual'};
+  return clip.finding?.timing??{factor:clip.playbackHint||1,source:clip.variable?'variable':clip.playbackHint?'uncertain':'normal',uncertain:!!(clip.variable||clip.playbackHint)};
+}
 function setupTiming(found){
-  const hint=clip.playbackHint,slow=!!(found?.slowStart||hint);
+  const timing=rateInfo(),slow=!!(timing.uncertain||timing.factor>1||found?.timing?.uncertain);
   const container=$(slow?'slowTiming':'timingFields');
   if($('rateField').parentElement!==container)container.append($('rateField'));
   show('slowTiming',slow);
-  if(!clip.rateChosen)$('factor').value=slow?(hint&&found?.slowStart?hint:''):'1';
+  if(!clip.rateChosen)$('factor').value=timing.uncertain?'':String(timing.factor);
   if(slow){
-    say('rateNote',hint?'Possible slow motion. The audio edit suggests '+speedName(hint)+'. Check the file speed before timing.':
-      'Possible slow motion. The start looks slowed, but the file doesn’t say by how much. Choose the playback speed used when saving it.');
+    say('rateNote',timing.uncertain?(timing.source==='variable'?'Speed changes in this file. Trim to one speed and set it below.':
+      'File speed uncertain. Positions are available. Confirm playback speed for timing.'):timingLabel(timing));
     $('factor').setAttribute('aria-describedby','rateNote');
   }else $('factor').removeAttribute('aria-describedby');
-  const rate=num('factor');
-  say('scan',rate>1?'Analyse at '+speedName(rate):'Analyse run');
-  $('scan').disabled=!!(finder||clip.needsTrim||!rate);
-  $('manual').disabled=!!finder||!rate;
+  say('scan',timing.uncertain?'Analyse positions':timing.factor>1?'Analyse at '+speedName(timing.factor):'Analyse run');
+  $('scan').disabled=!!(finder||clip.needsTrim||found?.multiple&&!pins.length);
+  $('manual').disabled=!!finder;
+}
+function runnerChoices(found){
+  const area=$('runnerChoices');
+  area.replaceChildren();
+  const visible=!!(found?.targets?.length&&!pins.length&&!clip.edited&&!clip.needsTrim);
+  show('runnerChoices',visible);
+  if(!visible)return;
+  const label=document.createElement('p');
+  label.textContent='Choose your runner from left to right at '+fmt(found.preview,2,' s')+'.';
+  area.append(label);
+  found.targets.forEach(({x,y,floor,size,upright},i)=>{
+    const b=document.createElement('button');b.className='minor';b.textContent='Runner '+(i+1);
+    b.onclick=()=>{
+      setTime(found.preview);
+      pins=[{t:found.preview,x:x*clip.width,y:y*clip.height,floor:floor*clip.height,size:size*clip.height,upright}];
+      $('from').value=found.preview.toFixed(3);
+      changeWindow();refresh();autoAnalyse();
+    };
+    area.append(b);
+  });
+}
+function visibleTargets(t){
+  if(run||action||$('runnerChoices').hidden||Math.abs(t-clip.finding?.preview)>.6/clip.fps)return;
+  return clip.finding?.targets;
 }
 function updateSetup(){
   show('clearScale',!!reference);show('clearTarget',pins.length>0);
@@ -359,7 +423,11 @@ function updateSetup(){
     found?.multiple?'Multiple athletes':found?.kind?runName(found.kind):'Possible sprint';
   say('autoTitle',tag);
   const parts=[clip.needsTrim?clip.reason+' Adjust the times or confirm the section below.':null,
-    found?.tentative?'Check the preview and playback speed':null,
+    choices&&!clip.edited?(found.ai?'AI scan':'On-device scan'):null,
+    choices?(found.multiple?'Group':'Single runner'):null,
+    choices&&found.multiple&&found.kind?runName(found.kind):null,
+    !clip.edited?phases[found?.phase]:null,
+    choices&&rateInfo().factor===1&&!rateInfo().uncertain?timingLabel(rateInfo()):null,
     cameras[camera],!clip.edited&&found?.dir?(found.dir>0?'Left to right':'Right to left'):null,
     !clip.edited&&found?.limited?'Limited to '+frameLimit+' frames':null,clip.converted?'HEVC converted locally':null];
   if(camera==='broadcast')parts.push('Angles and timing only');
@@ -375,6 +443,7 @@ function updateSetup(){
   say('confirmWindow',full?'Use full clip':'Use '+rangeText(a,b));
   show('expandWindow',!full&&!pins.length&&clip.duration*fps<=frameLimit);
   setupTiming(found);
+  runnerChoices(found);
   show('scanBand',valid&&!full);
   $('scanBand').style.left=100*a/clip.duration+'%';
   $('scanBand').style.width=100*Math.max(0,b-a)/clip.duration+'%';
@@ -392,12 +461,11 @@ on('setIn',()=>{$('from').value=video.currentTime.toFixed(3);changeWindow()});
 on('setOut',()=>{$('to').value=video.currentTime.toFixed(3);changeWindow()});
 $('factor').onchange=()=>{
   clip.rateChosen=true;
-  if(!clip.finding?.slowStart&&!clip.edited&&!pins.length&&(!clip.playbackHint||!clip.finding?.kind))findRun();
-  else updateSetup();
+  updateSetup();
 };
 $('fps').onchange=()=>{if(!finder)updateSetup()};
 on('clearScale',()=>{reference=null;updateSetup()});
-on('clearTarget',()=>{pins=[];updateSetup();refresh()});
+on('clearTarget',()=>{pins=[];if(clip.runs?.length)selectRun(num('runPick'));else updateSetup();refresh()});
 function startAction(text,fn){
   video.pause();action=fn;say('tip',text);show('action');goViewer();
   document.body.classList.add('marking');refresh();
@@ -410,7 +478,16 @@ canvas.onclick=e=>{
   if(!clip||pending)return;
   const p=pointOnVideo(canvas,e);
   if(!p)return;
-  if(action)action(p);else togglePlay();
+  if(action){action(p);return}
+  const choices=visibleTargets(video.currentTime);
+  if(choices?.length){
+    const distances=choices.map(({x,y})=>Math.hypot(x*clip.width-p.x,y*clip.height-p.y));
+    const idx=distances.indexOf(Math.min(...distances));
+    if(distances[idx]<.4*choices[idx].size*clip.height){
+      $('runnerChoices').querySelectorAll('button')[idx].click();return;
+    }
+  }
+  togglePlay();
 };
 function twoPoints(first,second,callback){
   stopAction();note('');
@@ -432,10 +509,12 @@ on('choose',()=>twoPoints('Tap the centre of your athlete’s hips.','Tap the tr
   if(num('to')<=t ||num('to')-pins[0].t>frameLimit/clip.fps)$('to').value=Math.min(clip.duration,pins[0].t+(frameLimit-1)/clip.fps).toFixed(3);
   changeWindow();
   note('Tracking starts at the first selection. Check the end before any camera cut.');
+  if(clip.finding?.multiple)queueMicrotask(()=>autoAnalyse());
 }));
 
 async function analyse(manual){
-  if(!clip||pending||finder||!num('factor')||(!manual&&clip.needsTrim)||!$('height').reportValidity())return;
+  if(!clip||pending||finder||(!manual&&clip.needsTrim)||!$('height').reportValidity())return;
+  clip.waiting=false;
   stopAction();
   // Keep the source timestamps when the suggested window is unchanged.
   // Rounding an edit boundary to milliseconds can include a frame after a cut.
@@ -450,10 +529,12 @@ async function analyse(manual){
   video.pause();mode('busy');note('');goViewer();
   const abort=new AbortController();pending=abort;
   const suggested=clip.broadcast?'broadcast':clip.finding?.camera;
-  const settings={from,to,manual,fps,ref:reference?.px,height:num('height'),factor:num('factor'),mode:$('mode').value,cameraMode:$('cameraMode').value,suggested,focused:!!pins.length};
+  const timing=rateInfo();
+  const settings={from,to,manual,fps,ref:reference?.px,height:num('height'),factor:timing.factor,timing,
+    proposed:auto?.kind,phase:auto?.phase,mode:$('mode').value,cameraMode:$('cameraMode').value,suggested,focused:!!pins.length};
   say('progressMsg','Loading pose model…');say('badge','Analysing');say('readout','');$('progress').value=0;
   const posture=settings.mode==='auto'?clip.finding?.kind:settings.mode;
-  clip.fps=fps;clip.pins=pins.map(p=>({...p,upright:['standing','fly'].includes(posture)}));
+  clip.fps=fps;clip.pins=pins.map(p=>({...p,upright:settings.mode==='auto'&&p.upright!=null?p.upright:['standing','fly'].includes(posture)}));
   try{
     let firstFrame;
     const frames=manual?[]:await analyseClip(clip,video,from,to,(frac,n,image,points)=>{
@@ -468,13 +549,15 @@ async function analyse(manual){
     const analysis=prepare(frames,{...settings,scene:manual?null:clip.scene,motion,
       approximateTimestamps:!!(clip.unknown||(!manual&&clip.fallback))});
     if(!manual&&!analysis.info.samples.length)throw Error('No clear pose found. Check the trim, reselect the runner or mark steps manually.');
+    if(clip.finding&&!clip.rateChosen)clip.finding.timing=analysis.timing;
     run=analysis;run.markedSlope=clip.markedSlope;history=[];selected=null;pending=null;
-    $('angleCurve').value=run.start.kind==='fly'?'trunkDeg':'shinDeg';
-    mode('result');tab(manual||!run.contacts.length?'steps':run.start.kind==='fly'?'form':'overview');render();
+    $('angleCurve').value=driving()?'shinDeg':'trunkDeg';
+    mode('result');tab(manual||!run.contacts.length?'steps':driving()?'overview':'form');render();
     const complete=result.phases.findIndex((p,i)=>p.touch&&p.support&&p.toe&&p.front&&result.rows[i].strideM!=null);
     const formIndex=complete>=0?complete:result.forms.findIndex((f,i)=>f?.support&&result.rows[i].strideM!=null);
     const clearIndex=formIndex>=0?formIndex:result.forms.findIndex(Boolean);
-    const t=run.start.t??result.after[clearIndex]?.t??run.contacts[0]?.t??run.info.samples[0]?.t??from;
+    const landing=driving()?result.after[result.shins.findIndex(Boolean)]?.t:null;
+    const t=landing??run.start.t??result.after[clearIndex]?.t??run.contacts[0]?.t??run.info.samples[0]?.t??from;
     setZoom(!manual&&run.info.px&&run.info.px<canvas.width*.21&&canvas.width>canvas.height*2.15?2:1);
     setTime(t+.05/run.fileHz);
     goViewer();
@@ -518,7 +601,7 @@ function showGates(){
   const valid=id=>$(id).validity.valid&&num(id)>0?num(id):null;
   const values={...marks,metres:valid('gateSpacing'),seconds:valid('gateSeconds'),trial:valid('multiplier')};
   const {metrics:m,error,warning}=gateComparison(run,values);
-  const available=!!(run.usable&&run.info.moves&&!run.manual);
+  const available=!!(run.usable&&run.info.moves&&!run.manual&&!run.timing.uncertain);
   const started=marks.entry!=null||marks.exit!=null||$('gateSpacing').value||$('gateSeconds').value;
   for(const id of ['markEntry','markExit','gateSpacing','gateSeconds'])$(id).disabled=!available;
   show('clearGates',!!started);
@@ -573,7 +656,7 @@ function formatWarnings(){
   if(!rows.length)warnings.push('Open Steps to mark a touchdown.');
   if(rows.length===1)warnings.push('Mark a second landing in Steps to measure the interval.');
   if(avg.n===1)warnings.push('Only one step interval. Speed and distance are rough estimates.');
-  if(avg.n>=1&&avg.duration*run.hz<40)warnings.push('A one-frame timing change is about '+Math.round(100/(avg.duration*run.hz))+'% of the measured interval.');
+  if(avg.n>=1&&avg.duration>0&&avg.duration*run.hz<40)warnings.push('A one-frame timing change is about '+Math.round(100/(avg.duration*run.hz))+'% of the measured interval.');
   if(avg.n<rows.length-1&&run.usable)warnings.push('Check the highlighted intervals. Implausible steps were excluded.');
   if(avg.speed&&avg.hipSpeed&&Math.abs(avg.hipSpeed-avg.speed)>.14*avg.speed)warnings.push('Shoe and hip speeds disagree by over 14%. Check step positions.');
   if(run.start.t!=null&&result.after.length!==run.contacts.length)warnings.push('Marks before first movement are hidden. Change the start or choose Flying to review them.');
@@ -614,9 +697,15 @@ function render(){
   result=calculate(run,num('known')||null);
   const {data,avg,rows,launch,split,path,after}=result;
   const kind=run.start.kind,fly=kind==='fly';
-  say('resultTitle',runName(kind));
-  const timing=run.factor>1?+run.fileHz.toFixed(1)+' fps file · '+speedName(run.factor):+run.hz.toFixed(1)+' fps';
-  say('resultMeta',+run.height.toFixed(1)+' cm · '+(run.manual?'Manual · ':'')+timing+' · '+cameras[run.camera]);
+  say('resultTitle',fly&&driving()?phases[run.phase]:runName(kind));
+  const scene=clip.finding;
+  say('resultMeta',[
+    run.manual?'Manual':scene?.ai?'AI scan':'On-device scan',
+    clip.runs?.length>1?'Run '+(num('runPick')+1)+' of '+clip.runs.length:null,
+    scene?.multiple?'Group':scene?.kind?'Single runner':null,
+    fly&&driving()?null:phases[run.phase],cameras[run.camera],+run.height.toFixed(1)+' cm',
+    +run.fileHz.toFixed(1)+' fps file',timingLabel(run.timing)
+  ].filter(Boolean).join(' · '));
   list('numbers',[
     ['Landings',rows.length],
     ['Step rate',fmt(avg.cadence,2,' Hz')],
@@ -658,7 +747,8 @@ function render(){
   }));
   show('splits',!fly&&!!path.length);show('maxField',!fly&&!!path.length);
   say('fitText',fly?'Split estimates need a visible stationary start.':!path.length?'Splits need a clear hip track and a fixed, side-on camera.':(split?.fit?'Modelled top speed '+fmt(split.fit.v,1,' m/s')+' over a '+fmt(split.span,1,' m')+' sample. The model assumes a plateau.':'For projections, aim for a clean start covering at least 8 m and 1.55 s, or supply a top speed with at least 3 m and 0.85 s. Poor fits are withheld.')+' Times start at movement and exclude reaction time. Modelled splits are scenarios.');
-  const q=[run.manual?'Manual touchdown timing':fmt(run.coverage*100,0,'%')+' pose coverage between first and last detection',fmt(1000/run.hz,1,' ms')+' per file frame at capture speed'];
+  const q=[run.manual?'Manual touchdown timing':fmt(run.coverage*100,0,'%')+' pose coverage between first and last detection'];
+  if(!run.timing.uncertain)q.push(fmt(1000/run.hz,1,' ms')+' per file frame at capture speed');
   if(clip.capture)q.push(...[cameraLabel(clip.capture.settings),levelLabel(run.motion),rangeLabel(clip.capture.range)].filter(Boolean));
   if(run.usable){
     q.push(fmt(run.info.px,0,' px')+' per athlete height'+(reference?' (marked)':' (estimated)'));
@@ -666,7 +756,7 @@ function render(){
   q.push('Experimental measurements. Check against timing gates or radar.');
   say('quality',q.join(' · '));
   $('ticks').replaceChildren();$('contacts').replaceChildren();
-  const lines=!fly&&after.length>0;
+  const lines=driving()&&after.length>0;
   $('landingStrip').classList.toggle('shinChart',lines);
   show('shinHeader',lines);show('groundNote',lines);show('landingsTitle',!lines);
   show('autoGround',lines&&result.ground.source==='marked');
@@ -828,6 +918,7 @@ $('startKind').onchange=()=>{
   if(run.start.kind==='fly'&&kind!=='fly')$('angleCurve').value='shinDeg';
   if(kind==='fly'&&$('angleCurve').value==='shinDeg')$('angleCurve').value='trunkDeg';
   run.start={kind,t:kind==='fly'?null:run.start.t??run.detected.t,auto:false};
+  run.phase=kind==='fly'?'upright':'acceleration';
   render();
 };
 function inTrim(t){
@@ -959,7 +1050,8 @@ on('export',()=>{
   const cameraData={sourceWidth:clip.w,sourceHeight:clip.h,
     zoom:capture?.settings.zoom,rollDeg:run.motion?.roll,tiltDeg:run.motion?.tilt,
     phoneRotationP90DegS:run.motion?.spin,arLaneDistanceM:capture?.range?.distance,arCameraHeightM:capture?.range?.height};
-  const timing={fileFps:run.fileHz,playbackFactor:run.factor};
+  const timing={fileFps:run.fileHz,playbackFactor:run.timing.uncertain?null:run.factor,
+    playbackSource:run.timing.source,phase:run.phase,group:clip.finding?.multiple,aiPrescan:!!clip.finding?.ai};
   const rows=[['metric','value'],...Object.entries(meta),...Object.entries(timing),...Object.entries(result.checks),...Object.entries(run.gateMetrics??{}),...Object.entries(cameraData).filter(([,v])=>v!=null),[],[...keys,'fileTimeS','toeOffFileS','edited','shinEdited','trunkEdited']];
   steps.forEach((s,i)=>rows.push([...keys.map(k=>s[k]),result.after[i].t,result.after[i].off,!!result.after[i].manual,!!result.after[i].shin,!!result.after[i].trunk]));
   rows.push([],['metres','seconds','source'],...splits.map(s=>[s.metres,s.seconds,s.source]),[],['fileTimeS','elapsedS','hipDistanceM','hipSpeedMps','accelerationMps2'],...result.path.map(p=>[p.t,p.time,p.x,p.speed,p.acc]));
@@ -1016,7 +1108,11 @@ function scheduleAnalysis(){
   say('feedback','');say('aiModel','');
   show('visualOption',false);
   if(!$('autoReview').checked){
-    analysisStatus('Measurements kept on this device. Automatic analysis is off.','');
+    analysisStatus('Automatic AI analysis is off.','');
+    return;
+  }
+  if(run.timing.uncertain){
+    analysisStatus('Confirm file speed in Edit setup for AI analysis of timings.','');
     return;
   }
   const launch=[data.frontShinDeg,data.setTrunkDeg,data.pushAngleDeg,data.projectionDeg,data.pushMs].some(Number.isFinite);

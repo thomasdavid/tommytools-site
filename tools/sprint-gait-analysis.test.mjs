@@ -723,3 +723,118 @@ test('gate checks refuse hidden endpoints, unsafe scales and implausible timing 
   near(metrics.gateDistanceDeltaPct,0);near(metrics.gateSpeedDeltaPct,10);
   assert.equal(metrics.gateScaleMultiplier,null);
 });
+
+import {movementClues,chooseRate,decide,runners,evidenceFor,refineRate} from '../projects/sprint-gait-analysis/screening.mjs';
+import {playbackInfo} from '../projects/sprint-gait-analysis/playback.mjs';
+
+test('a set and matching leg exchanges support quarter speed without edit metadata',()=>{
+  const frames=slowCrouch().filter(f=>f.points);
+  for(const [i,f] of frames.entries()){
+    if(i<11)for(const ear of [7,8])f.points[ear]={x:f.points[11].x+12,y:81,v:1};
+    if(i>10)f.points[27].x+=i%6<3?55:0;
+  }
+  const clues=movementClues(frames);
+  assert(clues.low);assert(clues.launch>1.5&&clues.launch<2.6);
+  near(clues.cycle,.96);
+  assert.deepEqual(chooseRate(clues,{slow:true}),{factor:4,source:'motion',uncertain:false});
+  assert.equal(chooseRate(clues,{edit:4}).source,'edit');
+  assert.equal(chooseRate(clues,{capture:true}).factor,1);
+});
+
+test('file fps and isolated slow movement cannot set a confident playback rate',()=>{
+  const ai={playback:'4',evidence:'strong'};
+  assert.equal(chooseRate({fps:240}).factor,1);
+  assert.equal(chooseRate({launch:2.1},{slow:true}).uncertain,true);
+  assert.equal(chooseRate({speed:1},{ai}).uncertain,true);
+  assert.equal(chooseRate({speed:4,cycle:.5,consistent:true,highFeet:8,cycles:4},{ai}).factor,1);
+  assert.equal(chooseRate({launch:2.1,cycle:.5,consistent:true},{slow:true}).uncertain,true);
+  assert.equal(chooseRate({launch:2.1,cycle:1,low:true},{variable:true}).uncertain,true);
+  assert.equal(chooseRate({cycle:.48,consistent:false,highFeet:4,speed:2.1},{ai:{playback:'2',evidence:'strong'}}).factor,2);
+});
+
+function legCycles(factor){
+  const frames=flying(120,factor);
+  for(const [i,f] of frames.entries()){
+    const s=Math.floor(i/24)%2;
+    if(i%24<11)f.points[27+s]={x:f.points[23].x+55,y:165,v:1};
+  }
+  return frames;
+}
+
+test('repeated upright leg changes recover half, quarter and eighth speed and check sparse estimates',()=>{
+  for(const factor of [1,2,4,8]){
+    const frames=legCycles(factor),clues=movementClues(frames);
+    near(clues.cycle,.2*factor);
+    assert.equal(chooseRate(clues).factor,factor);
+    assert.equal(refineRate(frames,{source:'normal',factor:1}).factor,factor);
+    assert.equal(refineRate(frames,{source:'manual',factor:2}).factor,2);
+    assert.equal(refineRate(frames,{source:'variable',factor:1,uncertain:true}).uncertain,true);
+  }
+  assert.equal(refineRate(legCycles(1),{source:'motion',factor:2}).factor,1);
+});
+
+test('group choices are ordered across the preview and the default payload excludes images and names',()=>{
+  const frames=Array.from({length:20},(_,i)=>{
+    const f=body(500+i*10,i*.15);
+    const people=runners([f.points,f.points,body(180+i*10,i*.15).points],260);
+    assert.equal(people.length,2);
+    return {...f,people,thumb:'private_pixels',multiple:true};
+  });
+  const run={kind:'blocks',from:0,to:3,preview:.2,multiple:true,camera:'static'};
+  const scan=evidenceFor(frames,run,{fps:30,file:'private_filename'});
+  assert.equal(scan.body.samples.length,12);
+  assert(!JSON.stringify(scan.body).includes('private'));
+  assert(scan.body.samples.every((s,i)=>s.people.length===2&&s.people.every(p=>p.length===28&&p.every(Number.isInteger))&&(!i||s.ms>scan.body.samples[i-1].ms)));
+  const result=decide(run,scan,{}, {runners:'single',camera:'handheld',phase:'transition',start:'fly'});
+  assert(result.multiple);assert.equal(result.camera,'handheld');assert.equal(result.phase,'transition');
+  assert.equal(result.targets.length,2);assert(result.targets[0].x<result.targets[1].x);
+  assert(!JSON.stringify(result).includes('private'));
+});
+
+test('the AI pre-scan distinguishes a crouched start, upright running and a moving camera',()=>{
+  const run={kind:'fly',camera:'static'},context={clues:{low:true}};
+  for(const start of ['blocks','three']){
+    const result=decide(run,context,{}, {runners:'single',camera:'static',phase:'acceleration',start});
+    assert.equal(result.kind,start);assert.equal(result.phase,'acceleration');
+  }
+  const standing=decide(run,{clues:{}},{},{start:'standing',camera:'handheld'});
+  assert.equal(standing.kind,'standing');assert.equal(standing.camera,'handheld');
+  const fly=decide({...run,pan:true},{clues:{}},{},{phase:'upright',start:'fly',camera:'static'});
+  assert.equal(fly.camera,'broadcast');assert.equal(fly.phase,'upright');
+  const unsafe=prepare(flying(),{...options,suggested:fly.camera});
+  assert(!unsafe.usable);assert.equal(calculate(unsafe).data.speedMps,null);
+});
+
+test('a detected start survives a missing set frame without inventing movement time, and can be overridden',()=>{
+  const frames=flying(),settings={...options,proposed:'blocks'};
+  const auto=prepare(frames,settings);
+  assert.equal(auto.start.kind,'blocks');assert.equal(auto.start.t,null);
+  assert.equal(auto.phase,'acceleration');assert.equal(calculate(auto).split,null);
+  assert.equal(prepare(frames,{...settings,mode:'fly'}).start.kind,'fly');
+  assert.equal(prepare(frames,{...settings,focused:true}).start.kind,'fly');
+});
+
+test('variable playback retains positions, hides times, and prevents speed and gate estimates',()=>{
+  const timing={factor:1,source:'variable',uncertain:true};
+  const run=prepare(flying(),{...options,timing});
+  const result=calculate(run);
+  assert.equal(result.rows.length,8);assert(result.rows.some(r=>r.shinDeg!=null));
+  assert.equal(result.data.fps,null);assert.equal(result.data.speedMps,null);
+  assert.equal(result.data.cadenceHz,null);assert.equal(result.path.length,0);
+  assert.equal(result.data.intervalDurationS,null);assert.equal(result.peak,null);
+  for(const r of result.rows)for(const key of ['timeS','speedMps','cadenceHz','intervalMs','contactMs','flightMs','kneePassMs'])
+    assert.equal(r[key],null,key);
+  assert.match(gateComparison(run,{}).error,/file speed/);
+});
+
+test('multiple playback rates on a media track are flagged before tracking',async()=>{
+  const u32=n=>{const b=Buffer.alloc(4);b.writeUInt32BE(n);return b};
+  const box=(name,...parts)=>{
+    const content=Buffer.concat(parts);
+    return Buffer.concat([u32(8+content.length),Buffer.from(name),content]);
+  };
+  const make=rate=>new Blob([box('moov',box('trak',box('mdia',box('hdlr',u32(0),u32(0),Buffer.from('vide'))),
+    box('edts',box('elst',u32(0),u32(2),u32(600),u32(0),u32(65536),u32(400),u32(600),u32(rate*65536)))))]);
+  assert.equal((await playbackInfo(make(.25))).variable,true);
+  assert.equal(await playbackInfo(make(1)),undefined);
+});

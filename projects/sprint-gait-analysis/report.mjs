@@ -1,6 +1,7 @@
 import {inspect,findContacts,classifyStart,poseAngles,shinFromGround,groundReference,startMetrics,nearest,summarise,motion,forecasts,quantile} from './analysis.mjs?v=9';
 import {reviewMetrics,kph} from './review.mjs?v=7';
 import {contactMechanics} from './mechanics.mjs?v=7';
+import {refineRate} from './screening.mjs?v=10';
 
 export const types={blocks:'Blocks',three:'3-point',standing:'Standing',fly:'Flying',unclear:'Unclear'};
 const ms=s=>Number.isFinite(s)?s*1000:null;
@@ -20,10 +21,10 @@ function fillShift(frames,f,i){
   return {...f,shift:{x:lerp('x'),y:lerp('y'),valid:true}};
 }
 
-export function prepare(frames,{ref,factor,mode,pan,scene,cameraMode='auto',suggested,motion,manual=false,from,to,fps,height,focused,approximateTimestamps=false}){
+export function prepare(frames,{ref,factor,mode,pan,scene,cameraMode='auto',suggested,motion,manual=false,from,to,fps,height,focused,approximateTimestamps=false,proposed,phase,timing}){
   const cut=scene?.cuts?.length>0;
   const broadcast=scene?.pan||pan||cut||cameraMode==='broadcast'||(cameraMode==='auto'&&suggested==='broadcast');
-  const automatic=motion?.shake?'handheld':scene?.camera??suggested??'static';
+  const automatic=motion?.shake||suggested==='handheld'?'handheld':scene?.camera??suggested??'static';
   const camera=broadcast?'broadcast':cameraMode==='auto'?automatic:cameraMode;
   if(camera==='handheld'&&scene?.reliable)frames=frames.map((f,i)=>fillShift(frames,f,i));
   const corrected=camera==='handheld'&&!!scene?.reliable&&frames.length>0&&frames.every(f=>f.shift?.valid);
@@ -31,9 +32,18 @@ export function prepare(frames,{ref,factor,mode,pan,scene,cameraMode='auto',sugg
   // Keep the original frames for playback, taps and AI stills. Only the
   // calculations use coordinates registered to the first background.
   const stable=corrected?frames.map(f=>({...f,points:f.points?.map(p=>translate(p,f.shift,-1))})):frames;
+  if(timing&&!changing&&!manual){
+    timing=refineRate(stable,timing);
+    factor=timing.factor;
+  }
   const info=inspect(stable,ref);
   const detected=classifyStart(info,factor);
-  const kind=mode==='auto'?detected.kind:mode;
+  // Keep the pre-scan posture if tracking begins after the stable set.
+  // Only a measured movement frame can start the clock.
+  const preserve=!manual&&!focused&&['blocks','three','standing'].includes(proposed)&&detected.kind==='fly';
+  const kind=mode==='auto'?(preserve?proposed:detected.kind):mode;
+  if(mode!=='auto')phase=kind==='fly'?'upright':'acceleration';
+  if(kind!=='fly'&&phase!=='transition')phase='acceleration';
   const start={kind,t:kind==='fly'?null:detected.t,auto:mode==='auto'};
   const issues=[];
   const samples=info.samples;
@@ -71,10 +81,11 @@ export function prepare(frames,{ref,factor,mode,pan,scene,cameraMode='auto',sugg
   const hz=fileHz*factor;
   const changeRatio=visible.length&&scene?.changes?scene.changes.filter(t=>t>=first&&t<=last).length/visible.length:scene?.changeRatio;
   const repeated=changeRatio<.62;
-  const precise=hz>=59&&!repeated&&!approximateTimestamps&&(!actual||quantile(intervals,.95)<1.9*actual);
+  const precise=!timing?.uncertain&&hz>=59&&!repeated&&!approximateTimestamps&&(!actual||quantile(intervals,.95)<1.9*actual);
+  if(timing?.uncertain)issues.push('Playback speed is uncertain. Timing and speed are hidden. Confirm the file speed in Edit setup.');
   if(repeated)issues.push('Many nearly identical frames. Check for slow motion or a screen recording.');
-  if(!precise)issues.push('Limited time resolution. Contact and flight times are hidden.');
-  return {frames,info,factor,from,to,height,ref,focused,manual,start,detected,coverage,contacts,issues,usable:!!usable,changing,camera,corrected,motion,perspective,precise,hz,fileHz,repeated,approximateTimestamps};
+  if(!precise&&!timing?.uncertain)issues.push('Limited time resolution. Contact and flight times are hidden.');
+  return {frames,info,factor,from,to,height,ref,focused,manual,start,detected,coverage,contacts,issues,usable:!!usable,changing,camera,corrected,motion,perspective,precise,hz,fileHz,repeated,approximateTimestamps,phase,timing};
 }
 
 export function measuredAngle(a,b,dir,kind,slope=0){
@@ -104,6 +115,7 @@ export function scaleChecks(run,avg){
 // Two independent observations of the same interval. Never use gate distance
 // to set the video scale, or gate time to set the video's playback factor.
 export function gateComparison(run,{entry,exit,metres,seconds,trial}){
+  if(run.timing?.uncertain)return {error:'Confirm the file speed in Edit setup before comparing times.'};
   if(!run.usable||run.changing||run.manual||!run.info.moves||!run.info.px)
     return {error:'A stable side view and a continuous hip track are needed.'};
   if(![entry,exit,metres,seconds].every(Number.isFinite)||metres<=0||seconds<=0)
@@ -143,9 +155,11 @@ export function calculate(run,known){
   const avg=summarise(usable?info:{...info,px:null},measured,height,factor);
   const shinDir=run.manual?(avg.dir||info.dir):info.dir;
   const shins=[];
-  const path=usable&&info.moves?motion(info,avg.scale,factor,launch):[];
+  const clock=!run.timing?.uncertain;
+  if(!clock)Object.assign(avg,{speed:null,hipSpeed:null,cadence:null,strideHz:null,duration:null,flight:null,contact:null});
+  const path=clock&&usable&&info.moves?motion(info,avg.scale,factor,launch):[];
   if(run.perspective)for(const p of path)p.acc=null;
-  const split=launch?forecasts(path,known):null;
+  const split=clock&&launch?forecasts(path,known):null;
   const zero=start.t??after[0]?.t??run.from;
   const rows=avg.rows.map((r,i)=>{
     const prev=avg.rows[i-1];
@@ -172,17 +186,17 @@ export function calculate(run,known){
     shins.push(shinDeg==null?null:{...joints,angle:shinDeg,manual:!!r.shin});
     const timed=prev&&prev.dt>=.115&&prev.dt<=.55&&(prev.valid||avg.scale===null);
     const close=point&&Math.abs(point.t-r.t)/factor<.06;
-    return {step:i+1,timeS:(r.t-zero)/factor,lengthM,edited:!!r.manual,
-      intervalMs:timed?ms(prev.dt):initial?ms((r.t-start.t)/factor):null,
+    return {step:i+1,timeS:clock?(r.t-zero)/factor:null,lengthM,edited:!!r.manual,
+      intervalMs:!clock?null:timed?ms(prev.dt):initial?ms((r.t-start.t)/factor):null,
       contactMs:precise?ms(r.contact):null,flightMs:precise?ms(r.flight):null,
-      cadenceHz:timed?1/prev.dt:null,speedMps:prev?.speed??null,
+      cadenceHz:clock&&timed?1/prev.dt:null,speedMps:clock?prev?.speed??null:null,
       hipSpeedMps:close?point.speed:null,accelerationMps2:close?point.acc:null,
       shinDeg,
       trunkDeg:r.trunk?.angle??angles?.lean??null,
       landingKneeDeg:support==null?null:angles?.knee[support]??null,
       swingKneeDeg:support==null?null:angles?.knee[1-support]??null};
   });
-  const data={start:start.kind,scale:ref?'standing':'pose',heightCm:height,fps:hz,
+  const data={start:start.kind,scale:ref?'standing':'pose',heightCm:height,fps:clock?hz:null,
     shinReference:ground.source,groundTiltDeg:Math.atan(ground.slope)*180/Math.PI,
     camera:run.camera,stabilised:run.corrected,perspective:!!run.perspective,repeated:run.repeated,manual:run.manual,
     distanceEnabled:usable,timingReliable:precise,approximateTimestamps:run.approximateTimestamps,
@@ -191,7 +205,7 @@ export function calculate(run,known){
     validIntervals:usable?avg.n:null,intervalDistanceM:avg.n?avg.metres:null,intervalDurationS:avg.n?avg.duration:null,
     setTrunkDeg:launch?poseAngles(launch.set.points,info.dir)?.lean??null:null,
     projectionDeg:!changing?launch?.projection??null:null,frontShinDeg:launch?.setShin??null,
-    pushAngleDeg:launch?.pushAngle??null,pushMs:launch?ms(launch.pushTime):null,
+    pushAngleDeg:launch?.pushAngle??null,pushMs:clock&&launch?ms(launch.pushTime):null,
     coverage,knownMaxMps:known,steps:rows,splits:(split?.entries||[]).filter(f=>f.time!=null)
     .map(f=>({metres:f.d,seconds:f.time,source:f.observed?'video':'model'}))};
   const review=reviewMetrics(run,{path,rows,after});

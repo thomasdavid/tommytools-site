@@ -1,6 +1,7 @@
 import {Focus,Scene,MovingCrop} from './tracking.mjs?v=5';
 import {suggestRun,sweepTimes,activityWindows,planChecks} from './prescan.mjs?v=9';
-import {playbackHint} from './playback.mjs?v=9';
+import {playbackInfo} from './playback.mjs?v=10';
+import {runners,evidenceFor,decide,chooseRate,movementClues} from './screening.mjs?v=10';
 // Files are decoded locally. Only the pinned decoder, model and WASM are downloaded.
 const MP='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304';
 const MODEL='https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
@@ -41,7 +42,7 @@ function convertHevc(file,notify,signal){
   });
 }
 export async function readClip(file,video,notify=()=>{},signal,converted=false) {
-  const hint=converted?undefined:playbackHint(file);
+  const hint=converted?undefined:playbackInfo(file);
   const ready=waitVideo(video,'loadeddata',24000).catch(e=>e);
   const src=URL.createObjectURL(file);
   video.src=src;
@@ -71,7 +72,7 @@ export async function readClip(file,video,notify=()=>{},signal,converted=false) 
         const copy=await convertHevc(file,notify,signal);
         signal?.throwIfAborted();
         const decoded=await readClip(copy,video,notify,signal,true);
-        decoded.playbackHint=await hint;
+        Object.assign(decoded,await hint);
         if(Math.abs(decoded.duration-duration)>.6/info.fps || Math.abs(decoded.fps-info.fps)>.01*info.fps){
           decoded.input?.dispose();
           throw Error('Could not preserve the frame timing. Try the original video in Safari.');
@@ -91,7 +92,7 @@ export async function readClip(file,video,notify=()=>{},signal,converted=false) 
     }
   }
   info.converted=converted;
-  info.playbackHint=await hint;
+  Object.assign(info,await hint);
   info.unknown=!(info.fps>5 && info.fps<1001);
   if(info.unknown)info.fps=30;
   info.duration=video.duration;
@@ -266,8 +267,40 @@ async function scanMovement(info,video,progress,signal,native){
   return activityWindows(changes,{duration:info.duration,native});
 }
 
-export async function scanVideo(info,video,progress,signal,prepared,factor=1){
+function thumbnail(frame){
+  const canvas=document.createElement('canvas');
+  canvas.width=288;canvas.height=240;
+  const k=Math.min(288/frame.width,240/frame.height),w=k*frame.width,h=k*frame.height;
+  canvas.getContext('2d').drawImage(frame,(288-w)/2,(240-h)/2,w,h);
+  return canvas;
+}
+
+async function classify(context,signal,share){
+  const request=new AbortController();
+  const abort=()=>request.abort();
+  const timer=setTimeout(abort,18000);
+  signal.addEventListener('abort',abort,{once:true});
+  try{
+    const body={...context.body};
+    if(share){
+      const sheet=document.createElement('canvas');
+      sheet.width=1152;sheet.height=720;
+      const ctx=sheet.getContext('2d');
+      context.selected.forEach(({thumb},i)=>ctx.drawImage(thumb,i%4*288,Math.floor(i/4)*240));
+      body.sheet=sheet.toDataURL('image/jpeg',.77);
+      body.shareFrames=true;
+    }
+    const response=await fetch('https://chart.tommytools.dev/api/sprint-coach/prescan',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:request.signal
+    });
+    if(response.ok)return (await response.json()).result;
+  }catch{ /* Keep the on-device decision on timeout or network failure. */ }
+  finally{clearTimeout(timer);signal.removeEventListener('abort',abort)}
+}
+
+export async function scanVideo(info,video,progress,signal,prepared,factor=1,options={}){
   const {duration,fps}=info,native=!info.can||!!info.override;
+  const share=options.ai&&options.shareFrames;
   let model;
   try{
     const windows=await scanMovement(info,video,progress,signal,native);
@@ -293,32 +326,91 @@ export async function scanVideo(info,video,progress,signal,prepared,factor=1){
         shots.push(shot);
         shot.scene.read(canvas,t);
       }
-      if(i%2===0)continue;
-      const {width,height}=canvas,box=shot.scene.box;
-      const crop=box&&box.height>height*.16&&box.height<height*.57&&box.width<1.6*box.height&&box.width>.28*box.height
+      if(i%2===0){shot.previous=shot.scene.box;continue}
+      const {width,height}=canvas;
+      // The short pair may be a repeated image in a retimed export.
+      // In a wide shot the preceding gap can still locate a small runner.
+      const wide=width>1.8*height;
+      const box=shot.scene.box??(wide?shot.previous:null);
+      const crop=box&&box.height>height*.16&&box.height<height*(wide?.91:.57)&&box.width<1.6*box.height&&box.width>.22*box.height
         ?new MovingCrop():null;
       const raw=model.detect(crop?crop.read(canvas,box):canvas).landmarks;
       const poses=raw.map(p=>crop?crop.points(p):p.map(a=>({x:a.x*width,y:a.y*height,v:a.visibility})))
         .filter(p=>Math.min(p[23].v,p[24].v)>.45)
         .sort((a,b)=>Math.hypot(b[11].x-b[23].x,b[11].y-b[23].y)-Math.hypot(a[11].x-a[23].x,a[11].y-a[23].y));
       const points=poses[0]??null;
-      const multiple=poses.slice(1).some(p=>Math.hypot(p[23].x-p[11].x,p[23].y-p[11].y)>.045*height&&
-        Math.hypot(p[23].x-points[23].x,p[23].y-points[23].y)>.07*height);
-      shot.frames.push({t,width,height,points,multiple});
-      progress(.35+.65*(i+1)/times.length,'Checking sprint starts and ends…');
+      const all=crop&&i%8===1?model.detect(canvas).landmarks.map(p=>
+        p.map(a=>({x:a.x*width,y:a.y*height,v:a.visibility}))):[];
+      const people=runners([...poses,...all],height);
+      shot.frames.push({t,width,height,points,multiple:people.length>1,people,thumb:share?thumbnail(canvas):null});
+      progress(.35+.54*(i+1)/times.length,'Checking sprint starts and ends…');
       await new Promise(resolve=>setTimeout(resolve,0));
     }
-    const results=checks.flat().map(({window,scene,frames})=>{
-      const options={window,duration,fps,limit:frameLimit,interval:window.interval,scene:scene.result(frames.length*2),factor};
-      const found=suggestRun(frames,options);
-      if(found.runs?.length||factor!==1||!info.playbackHint)return found;
-      // Reuse the poses for edited files without a visible crouching start.
-      return suggestRun(frames,{...options,factor:info.playbackHint});
-    });
-    const runs=results.flatMap(r=>r.runs||[]);
-    if(!runs.length)return results.find(r=>r.multiple)??results[0];
-    const best=runs.reduce((a,b)=>a.distance>=b.distance?a:b);
-    return {...best,index:runs.indexOf(best),runs,several:runs.length>1};
+    model.close();model=null;prepared=null;
+    const candidates=[],backups=[];
+    for(const {window,scene,frames} of checks.flat()){
+      const settings={window,duration,fps,limit:frameLimit,interval:window.interval,scene:scene.result(frames.length*2),factor};
+      let found=suggestRun(frames,settings);
+      let inner;
+      if(factor===1&&!found.slowStart&&(found.runs?.length??0)<2){
+        const clues=found.runs?.length?evidenceFor(frames,found,info).clues:movementClues(frames);
+        const timing=chooseRate(clues,{capture:!!info.capture,edit:info.playbackHint,variable:info.variable});
+        const rate=timing.uncertain?info.playbackHint:timing.factor;
+        if(rate>1){
+          const slower=suggestRun(frames,{...settings,factor:rate});
+          if(slower.runs?.length&&(!found.runs?.length||slower.from<=found.from&&slower.to>=found.to)){
+            // Adding the lead-in may insert partial steps. Keep the timing
+            // evidence from the original uninterrupted leg cycles.
+            if(found.runs?.length&&slower.runs.length===1&&clues.consistent)inner=clues;
+            found=slower;
+          }
+        }
+      }
+      if(found.runs?.length){
+        for(const run of found.runs){
+          const context=evidenceFor(frames,run,info);
+          if(inner&&!context.clues.consistent){
+            context.clues=inner;
+            context.body.cycleMs=Math.round(inner.cycle*1000);
+          }
+          candidates.push({run,context});
+        }
+      }else if(frames.length>=3){
+        // A start or slow pan can fail the horizontal velocity check. Still
+        // let the classifier see this shot before declaring there is no run.
+        const from=window.from,to=Math.min(window.to,from+frameLimit/fps);
+        const run={...found,from,to,preview:found.preview??from,tentative:true};
+        const context=evidenceFor(frames,run,info);
+        backups.push({run,context,settings,frames,score:context.body.samples.filter(s=>s.people.length).length});
+      }
+    }
+    const best=candidates.sort((a,b)=>a.run.from-b.run.from).reduce((a,b)=>!a||a.run.distance<b.run.distance?b:a,null)
+      ??backups.sort((a,b)=>b.score-a.score)[0];
+    if(!best)return {runs:[]};
+    let ai;
+    if(options.ai&&best.context.body.samples.filter(s=>s.people.length).length>=2&&best.context.selected.length>=3){
+      progress(.92,'AI is checking runners, camera and file speed…');
+      ai=await classify(best.context,signal,share);
+      signal.throwIfAborted();
+    }
+    const choice=decide(best.run,best.context,info,ai);
+    if(!candidates.length){
+      const {clues}=best.context;
+      if(choice.timing.factor>1){
+        const again=suggestRun(best.frames,{...best.settings,factor:choice.timing.factor});
+        if(again.runs?.length){
+          const picked=again.runs.find(r=>r.from===again.from);
+          const runs=again.runs.map(r=>decide(r,evidenceFor(best.frames,r,info),info,r===picked?ai:null));
+          return {...runs[again.runs.indexOf(picked)],runs,index:again.runs.indexOf(picked)};
+        }
+      }
+      if(choice.multiple&&choice.targets.length>1||ai&&ai.phase!=='unclear'&&clues.highFeet>=3&&
+        (clues.travel>1||clues.consistent)&&best.run.to-best.run.from>=.25)
+        return {...choice,runs:[choice],index:0};
+      return {...choice,runs:[]};
+    }
+    const runs=candidates.map(c=>c===best?choice:decide(c.run,c.context,info));
+    return {...choice,index:candidates.indexOf(best),runs,several:runs.length>1};
   }finally{
     if(model)model.close();
     else prepared?.then(task=>task?.close());

@@ -81,7 +81,13 @@ body:not(.review) .heightRow{margin:24px 0 8px}
 #pick,#scan,#record{min-height:46px}
 #pick{margin-top:24px}
 #record{margin-top:10px}
-.privacy{border-top:1px solid var(--line);padding-top:16px;margin-top:20px}
+#automation{border-top:1px solid var(--line);margin-top:16px}
+#scanOptions summary{font-size:.875rem;min-height:44px}
+#scanOptions label{cursor:pointer;min-height:44px}
+#framePrivacy{font-size:.8125rem;margin-block:4px 12px}
+#runnerChoices{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+#runnerChoices p{width:100%;margin:0}
+#runnerChoices button{min-height:44px;flex:1;white-space:nowrap}
 footer{display:flex;gap:20px;align-items:center;padding-top:12px;border-top:1px solid var(--line);margin-top:24px}
 footer .link{flex:none}
 #rangeStatus,#devicePanel p,#startNote,#fitText,#stepNote,#insightActions{margin-block:8px}

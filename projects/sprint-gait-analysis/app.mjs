@@ -1,5 +1,5 @@
 import {clamp,nearest,poseAngles} from './analysis.mjs?v=2';
-import {frameLimit,readClip,scanVideo,analyseClip,contactSheet,seek,createPose,waitVideo} from './video.mjs?v=2';
+import {frameLimit,readClip,scanVideo,analyseClip,contactSheet,seek,createPose,waitVideo} from './video.mjs?v=3';
 import {cameras} from './camera.mjs';
 import {cameraSettings,cameraLabel,phoneMotion,motionSummary,levelLabel,bodyGuide,rangeLabel,measureLane} from './capture.mjs';
 import {prepare,calculate,types,measuredAngle} from './report.mjs?v=2';
@@ -162,10 +162,14 @@ async function openFile(file,capture=null){
   clear();
   lane=null;
   const id=generation;
-  reading=new AbortController();
+  const job=reading=new AbortController();
+  // Start loading the local detector as soon as the user picks a video.
+  // Opening the file and any necessary HEVC conversion run in parallel.
+  const prepared=createPose(job.signal,true).catch(()=>null);
+  let scanning=false;
   note('Reading video…');
   try{
-    const info=await readClip(file,video,msg=>{if(id===generation)note(msg)},reading.signal);
+    const info=await readClip(file,video,msg=>{if(id===generation)note(msg)},job.signal);
     if(id!==generation){info.input?.dispose();return}
     reading=null;
     clip=info;
@@ -185,8 +189,10 @@ async function openFile(file,capture=null){
     clip.broadcast=/screen.?record|broadcast/i.test(file.name);
     mode('setup');updateSetup();refresh(0);goViewer();
     note(clip.unknown?'Check the frame rate before analysing.':'');
-    await findRun();
+    scanning=true;
+    await findRun(job,prepared);
   }catch(e){if(id===generation){clear();note(e.message)}}
+  finally{if(!scanning)prepared.then(model=>model?.close())}
 }
 function setScanning(active){
   show('autoProgress',active);
@@ -214,17 +220,17 @@ function finishScan(found,message){
   updateSetup();
   if(found?.preview!=null)setTime(found.preview);
 }
-async function findRun(){
+async function findRun(job=new AbortController(),prepared=null){
   if(!clip||run||pins.length||finder||pending)return;
   video.pause();stopAction();
-  const job=finder=new AbortController();
+  finder=job;
   setScanning(true);
   say('autoTitle','Looking for a sprint…');say('scanAction','Skip');
   say('autoNote','Checking movement and camera on this device');
   $('autoProgress').removeAttribute('value');
   const timer=setTimeout(()=>{if(finder===job){job.abort();finishScan(null,'Quick scan timed out. Check the trim.')}},15000);
   try{
-    const found=await scanVideo(clip,video,f=>{if(job===finder)$('autoProgress').value=f},job.signal);
+    const found=await scanVideo(clip,video,f=>{if(job===finder)$('autoProgress').value=f},job.signal,prepared);
     if(job===finder)finishScan(found,!found.kind&&!found.multiple?'Check the trim before analysis':null);
   }catch{
     if(job===finder)finishScan(null,'Preview unavailable. Analyse the clip or adjust the trim.');

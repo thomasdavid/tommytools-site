@@ -124,12 +124,21 @@ async function* getFrames(info,video,from,to,signal) {
     yield {t,canvas};
   }
 }
+// Fetch the weights alongside the runtime and reuse them between the sparse
+// and dense passes. The detector may take ownership of the supplied buffer.
+let weights;
+function modelBytes(){
+  return weights??=fetch(MODEL).then(async response=>{
+    if(!response.ok)throw Error('Pose model unavailable');
+    return new Uint8Array(await response.arrayBuffer());
+  }).catch(e=>{weights=null;throw e});
+}
 export async function createPose(signal,focused=false){
     try{
-      const {PoseLandmarker,FilesetResolver}=await import(MP+'/vision_bundle.mjs');
+      const [{PoseLandmarker,FilesetResolver},bytes]=await Promise.all([import(MP+'/vision_bundle.mjs'),modelBytes()]);
       const vision=await FilesetResolver.forVisionTasks(MP+'/wasm');
       signal.throwIfAborted();
-      return await PoseLandmarker.createFromOptions(vision,{baseOptions:{modelAssetPath:MODEL,delegate:'CPU'},
+      return await PoseLandmarker.createFromOptions(vision,{baseOptions:{modelAssetBuffer:bytes.slice(),delegate:'CPU'},
         runningMode:focused?'IMAGE':'VIDEO',numPoses:focused?4:1,minPoseDetectionConfidence:focused?.22:.35,minPosePresenceConfidence:.4,minTrackingConfidence:.4});
     }catch(e){
       if(signal.aborted)throw e;
@@ -227,7 +236,7 @@ async function* previews(info,video,times,signal){
   }finally{temp.removeAttribute('src');temp.load()}
 }
 
-export async function scanVideo(info,video,progress,signal){
+export async function scanVideo(info,video,progress,signal,prepared){
   const {duration,fps}=info;
   const n=Math.min(info.can?56:30,Math.ceil(duration/.16)),interval=duration/n;
   const times=[];
@@ -235,9 +244,11 @@ export async function scanVideo(info,video,progress,signal){
     const t=i*interval;
     times.push(t,t+Math.min(interval*.75,Math.max(1.15/fps,.034)));
   }
-  const scene=new Scene(),frames=[],model=await createPose(signal,true);
+  const scene=new Scene(),frames=[],model=await (prepared??createPose(signal,true));
+  if(!model)throw Error('Preview unavailable');
   let crowd=0;
   try{
+    signal.throwIfAborted();
     for await(const {i,t,canvas} of previews(info,video,times,signal)){
       scene.read(canvas,t);
       if(i%2===0)continue;

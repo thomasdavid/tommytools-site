@@ -371,3 +371,31 @@ dialog p{margin-bottom:8px;font-size:.9375rem}
   #poses button{font-size:.75rem}
   #mechanics th,#mechanics td{font-size:.8125rem}
 }
+/* One ground-aligned shin per landing. Keep each SVG square in scale. */
+#landingStrip.shinChart{display:block;padding:6px 0 10px}
+#shinHeader{gap:0 12px}
+#shinHeader .actions{gap:12px}
+#shinHeader button{min-height:36px}
+.shinChart #contacts{gap:0;padding:4px 0;align-items:stretch}
+.shinChart #contacts button{
+  position:relative;min-width:80px;flex:1 0 80px;flex-direction:column;gap:2px;
+  padding:4px 0 5px;border-bottom:2px solid transparent;
+}
+.shinChart #contacts button:before{
+  content:"";position:absolute;bottom:calc(.8125rem * 1.25 + 12px);
+  width:100%;height:1px;background:#81979c;
+}
+.shinChart #contacts button:focus-visible{outline-offset:-3px}
+.shinChart #contacts button[aria-current=true]{background:var(--selected);color:var(--marker);border-color:var(--marker)}
+.shinChart #contacts strong{font-size:1rem}
+.shinChart #contacts span{font-size:.8125rem;line-height:1.25}
+.shinChart #contacts svg{position:relative;width:80px;height:46px;stroke-width:3}
+.shinChart #contacts .perpendicular{stroke:#99aaaf;stroke-dasharray:2 4;stroke-width:1}
+.shinChart #contacts .sweep{stroke-width:1.35}
+.shinChart #contacts circle{stroke-width:1.8;fill:var(--surface)}
+#groundNote{font-size:.8125rem;font-weight:450;margin-top:3px}
+@media(max-width:420px){
+  #shinHeader h3{font-size:.9375rem}
+  #shinHeader button{font-size:.8125rem}
+  #shinHeader .actions{gap:10px}
+}

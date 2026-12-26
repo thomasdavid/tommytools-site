@@ -1,4 +1,4 @@
-import {inspect,findContacts,classifyStart,poseAngles,shinAngle,startMetrics,nearest,summarise,motion,forecasts,quantile} from './analysis.mjs?v=2';
+import {inspect,findContacts,classifyStart,poseAngles,shinFromGround,groundReference,startMetrics,nearest,summarise,motion,forecasts,quantile} from './analysis.mjs?v=8';
 import {reviewMetrics,kph} from './review.mjs?v=7';
 import {contactMechanics} from './mechanics.mjs?v=7';
 
@@ -77,17 +77,20 @@ export function prepare(frames,{ref,factor,mode,pan,scene,cameraMode='auto',sugg
   return {frames,info,factor,from,to,height,ref,focused,manual,start,detected,coverage,contacts,issues,usable:!!usable,changing,camera,corrected,motion,perspective,precise,hz,fileHz,repeated,approximateTimestamps};
 }
 
-export function measuredAngle(a,b,dir,kind){
+export function measuredAngle(a,b,dir,kind,slope=0){
   const dy=a.y-b.y,dx=(b.x-a.x)*dir;
-  return (kind==='shin'?Math.atan2(dy,dx):Math.atan2(dx,dy))*180/Math.PI;
+  return kind==='shin'?shinFromGround(a,b,dir,slope):Math.atan2(dx,dy)*180/Math.PI;
 }
 
 export function calculate(run,known){
   const {info,start,factor,contacts,ref,coverage,height,precise,hz,usable,changing}=run;
-  const launch=startMetrics(info,start,factor);
   const after=start.t==null?contacts:contacts.filter(c=>c.t>start.t);
   const measured=run.corrected?after.map(c=>translate(c,nearest(run.frames,c.t).shift,-1)):after;
+  const ground=groundReference(run,measured);
+  const launch=startMetrics(info,start,factor,ground.slope);
   const avg=summarise(usable?info:{...info,px:null},measured,height,factor);
+  const shinDir=run.manual?(avg.dir||info.dir):info.dir;
+  const shins=[];
   const path=usable&&info.moves?motion(info,avg.scale,factor,launch):[];
   if(run.perspective)for(const p of path)p.acc=null;
   const split=launch?forecasts(path,known):null;
@@ -108,6 +111,13 @@ export function calculate(run,known){
     // At crossings the supporting knee is ambiguous. Withhold the pair
     // rather than assigning a left or right limb from the pose index.
     const support=matches&&Math.abs(toes[0]-toes[1])>info.px*.045?Number(toes[1]<toes[0]):null;
+    // Measure the selected landing frame only. The shoe identifies the
+    // contacting leg, while the actual angle uses only ankle, knee and ground.
+    const atContact=nearby&&Math.abs(frame.t-r.t)<=.5/run.fileHz;
+    const joints=r.shin??(atContact&&support!=null?
+      {a:frame.points[27+support],b:frame.points[25+support]}:null);
+    const shinDeg=joints?shinFromGround(joints.a,joints.b,shinDir,ground.slope):null;
+    shins.push(shinDeg==null?null:{...joints,angle:shinDeg,manual:!!r.shin});
     const timed=prev&&prev.dt>=.115&&prev.dt<=.55&&(prev.valid||avg.scale===null);
     const close=point&&Math.abs(point.t-r.t)/factor<.06;
     return {step:i+1,timeS:(r.t-zero)/factor,lengthM,edited:!!r.manual,
@@ -115,12 +125,13 @@ export function calculate(run,known){
       contactMs:precise?ms(r.contact):null,flightMs:precise?ms(r.flight):null,
       cadenceHz:timed?1/prev.dt:null,speedMps:prev?.speed??null,
       hipSpeedMps:close?point.speed:null,accelerationMps2:close?point.acc:null,
-      shinDeg:r.shin?.angle??(matches?shinAngle(frame,after[i],info.dir):null),
+      shinDeg,
       trunkDeg:r.trunk?.angle??angles?.lean??null,
       landingKneeDeg:support==null?null:angles?.knee[support]??null,
       swingKneeDeg:support==null?null:angles?.knee[1-support]??null};
   });
   const data={start:start.kind,scale:ref?'standing':'pose',heightCm:height,fps:hz,
+    shinReference:ground.source,groundTiltDeg:Math.atan(ground.slope)*180/Math.PI,
     camera:run.camera,stabilised:run.corrected,perspective:!!run.perspective,repeated:run.repeated,manual:run.manual,
     distanceEnabled:usable,timingReliable:precise,approximateTimestamps:run.approximateTimestamps,
     speedMps:avg.speed,hipSpeedMps:avg.hipSpeed,stepM:avg.step,cadenceHz:avg.cadence,strideM:avg.stride,
@@ -143,5 +154,5 @@ export function calculate(run,known){
       kneePassMs:form?.passMs??null,ankleOffsetPct:form?.anklePct??null,fullSupportFileS:support?.t??null,
       swingThighDeg:support?.thigh??null,supportSwingKneeDeg:support?.fold??null,swingHeelOffsetPct:support?.heel??null});
   });
-  return {data,rows,path,avg,split,launch,after,zero,phases,...review};
+  return {data,rows,path,avg,split,launch,after,zero,phases,ground,shins,shinDir,...review};
 }

@@ -1,4 +1,4 @@
-import {poseAngles,clamp,shinAngle} from './analysis.mjs';
+import {poseAngles,clamp,shinAngle} from './analysis.mjs?v=8';
 
 export function pointOnVideo(canvas,event) {
   const box=canvas.getBoundingClientRect();
@@ -8,7 +8,7 @@ export function pointOnVideo(canvas,event) {
   return x>=0 && x<=canvas.width && y>=0 && y<=canvas.height ? {x,y}:null;
 }
 
-export function paint(canvas,{image,points,dir=1,show=true,mark,pin,landing,step,atTouchdown,fullSupport,atToe,atPeak}){
+export function paint(canvas,{image,points,dir=1,show=true,mark,pin,landing,step,atTouchdown,fullSupport,atToe,atPeak,groundSlope=0,touchdownOnly=false}){
   const c=canvas.getContext('2d'), w=canvas.width, h=canvas.height;
   const zoom=canvas.getBoundingClientRect().width/(canvas.clientWidth||1)||1;
   const k=Math.max(.65,w/Math.max(470,Math.min(canvas.clientWidth||730,860)),h/670)/Math.sqrt(zoom);
@@ -68,10 +68,11 @@ export function paint(canvas,{image,points,dir=1,show=true,mark,pin,landing,step
       label(pivot,Math.round(value)+'°',pivot.x>p[26-s].x?24:-24,s?'#62f2ed':'#ffd36a');
     }
     const foot=landing || (p[31].y>p[32].y?p[31]:p[32]);
-    const shin=shinAngle({points:p},foot,dir);
-    const ankle=Math.abs(foot.x-p[31].x)<Math.abs(foot.x-p[32].x)?27:28;
-    if(!atPeak&&!atTouchdown?.shin&&shin!=null && visible(ankle)&&visible(ankle-2)){
-      line(p[ankle],{x:p[ankle].x+dir*22*k,y:p[ankle].y},'#fff',1);
+    const shin=shinAngle({points:p},foot,dir,groundSlope);
+    const gap=q=>Math.hypot(q.x-foot.x,q.y-foot.y);
+    const ankle=gap(p[31])<gap(p[32])?27:28;
+    if(!touchdownOnly&&!atPeak&&!atTouchdown&&shin!=null && visible(ankle)&&visible(ankle-2)){
+      line(p[ankle],{x:p[ankle].x+dir*22*k,y:p[ankle].y+dir*22*k*groundSlope},'#fff',1);
       label(p[ankle],'Shin '+Math.round(shin)+'°',dir*29);
     }
   }
@@ -79,9 +80,22 @@ export function paint(canvas,{image,points,dir=1,show=true,mark,pin,landing,step
     for(const key of ['shin','trunk']){
       const m=atTouchdown[key];
       if(!m)continue;
+      if(key==='shin'){
+        const {a,b}=m,dx=dir*34*k;
+        const base={x:a.x+dx,y:a.y+groundSlope*dx};
+        line(a,base,'#142933',3.5);line(a,base,'#fff',1.8);
+        c.beginPath();
+        c.arc(a.x,a.y,Math.min(14*k,Math.hypot(a.x-b.x,a.y-b.y)*.45),
+          Math.atan2(dir*groundSlope,dir),Math.atan2(b.y-a.y,b.x-a.x),dir>0);
+        c.strokeStyle='#fff';c.lineWidth=1.6*k;c.stroke();
+        line(a,b,'#182a36',4.6);line(a,b,'#b3ff7e',2.4);
+        dot(a,3,'#b3ff7e');dot(b,3,'#b3ff7e');
+        label(a,'Shin '+Math.round(m.angle)+'°',dir*38,'#b3ff7e');
+        continue;
+      }
       line(m.a,m.b,'#182a36',5);line(m.a,m.b,'#b3ff7e',3);
       dot(m.a,3.8,'#b3ff7e');dot(m.b,3.8,'#b3ff7e');
-      label(m.b,(key==='shin'?'Shin ':'Trunk ')+Math.round(m.angle)+'°',dir*33,'#b3ff7e');
+      label(m.b,'Trunk '+Math.round(m.angle)+'°',dir*33,'#b3ff7e');
     }
   }
   if(landing&&show){
@@ -96,6 +110,37 @@ export function paint(canvas,{image,points,dir=1,show=true,mark,pin,landing,step
   }
   if(mark)dot(mark,5,'#ff7041');
   return angles;
+}
+
+// All steps use the same leg length and a square coordinate system. The
+// slope in the video is removed from the diagram, by design.
+export function shinVector(angle,dir){
+  if(!Number.isFinite(angle))return null;
+  const radians=angle*Math.PI/180;
+  return {x:dir*Math.cos(radians),y:-Math.sin(radians)};
+}
+
+export function drawShinStep(button,angle,dir,step){
+  const vector=shinVector(angle,dir);
+  const value=document.createElement('strong'),name=document.createElement('span');
+  value.textContent=vector?Math.round(angle)+'°':'—';
+  name.textContent='Step '+step;
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('viewBox','0 0 80 46');svg.setAttribute('aria-hidden','true');
+  function add(tag,attrs){
+    const n=document.createElementNS(svg.namespaceURI,tag);
+    for(const [key,val] of Object.entries(attrs))n.setAttribute(key,val);
+    svg.append(n);
+  }
+  if(vector){
+    const x=40+36*vector.x,y=40+36*vector.y;
+    add('path',{d:'M40 40V4',class:'perpendicular'});
+    add('path',{d:'M'+(40+dir*13)+' 40 A13 13 0 0 '+(dir>0?0:1)+' '+(40+13*vector.x)+' '+(40+13*vector.y),class:'sweep'});
+    add('line',{x1:40,y1:40,x2:x,y2:y});
+    add('circle',{cx:40,cy:40,r:2.6});
+    add('circle',{cx:x,cy:y,r:2.6});
+  }
+  button.append(value,svg,name);
 }
 
 // Each trace covers exactly the analysed range in file time, including

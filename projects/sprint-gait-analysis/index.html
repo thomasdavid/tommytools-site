@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#122531">
   <title>Sprint Gait Analysis — Tommy Tools</title>
   <link rel="icon" href="/611e7a94-79a0-4794-a9b9-d9aaa719858f.png">
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=8">
   <link rel="preload" href="../are-they-still-alive/fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
 </head>
 <body>
@@ -55,7 +55,15 @@
       </div>
       <div id="action" hidden><span id="tip" role="status"></span><button class="link" id="stopAction">Cancel</button></div>
       <section id="traces" hidden aria-label="Motion and contact timeline">
-        <div class="contactLine"><span>Landings</span><div id="contacts" role="group" aria-label="Go to landing"></div></div>
+        <div class="contactLine" id="landingStrip">
+          <span id="landingsTitle">Landings</span>
+          <div class="line" id="shinHeader" hidden>
+            <h3>Shin angle at touchdown</h3>
+            <div class="actions"><button id="markGround" class="link">Mark ground</button><button id="autoGround" class="link" hidden>Reset</button></div>
+          </div>
+          <div id="contacts" role="group" aria-label="Go to landing"></div>
+          <p id="groundNote" hidden></p>
+        </div>
         <div id="chart">
           <div class="trace">
             <select id="curve" aria-label="Motion metric"><option value="speed">Hip speed</option><option value="acc">Acceleration</option></select>
@@ -210,7 +218,7 @@
       <p id="stepNote"></p>
       <div class="scroll" role="region" aria-label="Step data, scroll for more columns" tabindex="0"><table aria-label="Timing, distance and angles by step"><thead><tr><th>Step</th><th>Landing<br>s</th><th>Length<br>m</th><th>Interval<br>ms</th><th>Contact<br>ms</th><th>Flight<br>ms</th><th>Rate<br>Hz</th><th>Speed<br><span id="columnUnit">m/s</span></th><th>Accel.<br>m/s²</th><th>Shin<br>°</th><th>Trunk<br>°</th></tr></thead><tbody id="ledger"></tbody></table></div>
       
-      <p>Each row ends at a landing. Contact and flight follow it. Step speed covers the preceding interval and can exceed the half-second hip speed. Shin angle is measured from the forward horizontal and trunk lean from vertical. A dash means insufficient evidence.</p>
+      <p>Each row ends at a landing. Contact and flight follow it. Step speed covers the preceding interval and can exceed the half-second hip speed. Shin angle runs from the forward ground line to the shin at first contact. Trunk lean uses vertical. A dash means insufficient evidence.</p>
     </div>
     <p id="quality"></p>
       <details id="analysisReport">
@@ -249,6 +257,8 @@
   <h3>Steps and strides</h3><p>Low, nearly stationary shoe positions suggest contacts. Review the first and last visible contact frames. To correct an angle, choose a step and mark the ankle and knee, or hips and shoulders, on that frame. A step runs between consecutive opposite-foot landings. A stride covers two steps. Average speed equals total valid step distance divided by total valid step time. Gaps and implausible intervals are excluded. The initial push is separate. In broadcast mode, mark landings by hand for cadence. Automatic contact detection assumes a fixed camera.</p>
   <h3>Angles and acceleration</h3><p>All angles are two-dimensional. Projection estimates the direction of hip travel around push-off, or early movement if push-off is unclear. Push angle uses ankle to hip. Both use the forward horizontal. A local fit over roughly 0.22 s smooths hip velocity, then a 0.31 s window estimates acceleration. Position errors are amplified by differentiation.</p>
   <h3>Top speed</h3><p>Top speed is the fastest complete 0.5 seconds of estimated hip speed in this clip. The average weights samples by time and skips gaps. A short clip can miss your true maximum. Changes in scale, repeated frames and uncertain timestamps can hide the estimate. The speed selector changes the overlay, plot and step table. One m/s equals 3.6 km/h.</p>
+  <h3>Shin angle at touchdown</h3><p>For block, three-point and standing starts, each line shows the landing ankle to the knee on the first frame of ground contact. The baseline follows the ground in the direction of travel. A perpendicular shin is 90°. A knee ahead of the ankle gives a smaller angle. The foot identifies the landing leg. The way the shoe points has no part in the angle.</p>
+  <p>The chart levels the ground using the positions of successive landings. If there are too few clear contacts, the app assumes a level video. Use Mark ground to set the slope from two points along the running path. Tap a step to check the frame. In Steps you can move touchdown or mark the ankle and knee by hand. A missing angle stays blank.</p>
   <h3>Form checks</h3><p>These are side-view observations. They cannot show a knee crossing the body’s centre line. At touchdown we compare the knees along the direction of travel and the landing ankle with the hip midpoint. Offsets are percentages of standing height. Where continuous frames show one clear change in knee order, the timing is relative to touchdown and rounded to the closest frame.</p>
   <p>For the figure four we look within ground contact for the frame where the middle of the planted shoe is closest to the hip vertical. We measure the swing thigh from downward vertical, the inside angle of its knee and the heel’s position relative to the hips. These checks draw on the <a href="https://simplifaster.com/articles/altis-kinogram-method/">ALTIS Kinogram Method</a> for upright sprinting. Starts have different mechanics. Individual positions vary and no angle is scored.</p>
   <h3>Contact and front-side mechanics</h3>
@@ -261,5 +271,5 @@
   <span aria-hidden="true">+</span>
   <div><p role="status"></p><button class="primary">Use measurement</button><button class="minor">Cancel</button></div>
 </div>
-<script type="module" src="app.mjs?v=7"></script>
+<script type="module" src="app.mjs?v=8"></script>
 </body></html>

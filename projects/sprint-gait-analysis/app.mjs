@@ -1,9 +1,9 @@
-import {clamp,nearest,poseAngles} from './analysis.mjs?v=2';
+import {clamp,nearest,poseAngles} from './analysis.mjs?v=8';
 import {frameLimit,readClip,scanVideo,analyseClip,contactSheet,seek,createPose,waitVideo} from './video.mjs?v=5';
 import {cameras} from './camera.mjs';
 import {cameraSettings,cameraLabel,phoneMotion,motionSummary,levelLabel,bodyGuide,rangeLabel,measureLane} from './capture.mjs';
-import {prepare,calculate,types,measuredAngle} from './report.mjs?v=7';
-import {pointOnVideo,paint,plot} from './draw.mjs?v=7';
+import {prepare,calculate,types,measuredAngle} from './report.mjs?v=8';
+import {pointOnVideo,paint,plot,drawShinStep} from './draw.mjs?v=8';
 import {kph} from './review.mjs?v=7';
 import {mechanicsFields} from './mechanics.mjs?v=7';
 import {prepareView,showForm,markPhase} from './form-view.mjs?v=7';
@@ -129,8 +129,10 @@ function refresh(t=video.currentTime){
   const atToe=!!f&&f===sequence?.toe?.frame;
   const atPeak=!!f&&f===sequence?.front?.frame;
   const fullSupport=support&&f&&Math.abs(f.t-support.t)<.45/run.fileHz?support:null;
-  const atTouchdown=landing&&Math.abs(t-landing.t)<.7/run.fileHz?landing:null;
-  paint(canvas,{points:f?.points,dir:run?.info.dir,show:$('bones').checked,landing,step,atTouchdown,fullSupport,atToe:atToe?sequence.toe:null,atPeak:atPeak?sequence.front:null,mark:a,pin:pin&&Math.abs(pin.t-t)<.1?pin:null});
+  const atTouchdown=landing&&Math.abs(t-landing.t)<.5/run.fileHz?{...landing,shin:result.shins[step-1]}:null;
+  paint(canvas,{points:f?.points,dir:result?.shinDir??run?.info.dir,show:$('bones').checked,landing,step,atTouchdown,fullSupport,
+    groundSlope:result?.ground.slope,touchdownOnly:!!run&&run.start.kind!=='fly',
+    atToe:atToe?sequence.toe:null,atPeak:atPeak?sequence.front:null,mark:a,pin:pin&&Math.abs(pin.t-t)<.1?pin:null});
   const inRange=run&&t>=run.from-.001&&t<=run.to+.002;
   const phase=fullSupport?' · Support':atTouchdown?' · Landing':atToe?' · Toe-off':atPeak?' · Front peak':'';
   say('badge',action?'Tap frame':!run?pins.length?'Athlete selected':'':!inRange?'Outside trim':step?'Step '+step+phase:atPeak?'Step '+(shownStep+1)+' · Front peak':run.manual?'Manual':!f?.points?'Pose unclear':types[run.start.kind]);
@@ -431,7 +433,8 @@ async function analyse(manual){
     const analysis=prepare(frames,{...settings,scene:manual?null:clip.scene,motion,
       approximateTimestamps:!!(clip.unknown||(!manual&&clip.fallback))});
     if(!manual&&!analysis.info.samples.length)throw Error('No clear pose found. Check the trim, reselect the runner or mark steps manually.');
-    run=analysis;history=[];selected=null;pending=null;
+    run=analysis;run.markedSlope=clip.markedSlope;history=[];selected=null;pending=null;
+    $('angleCurve').value=run.start.kind==='fly'?'shinDeg':'trunkDeg';
     mode('result');tab(manual||!run.contacts.length?'steps':run.start.kind==='fly'?'form':'overview');render();
     const complete=result.phases.findIndex((p,i)=>p.touch&&p.support&&p.toe&&p.front&&result.rows[i].strideM!=null);
     const formIndex=complete>=0?complete:result.forms.findIndex((f,i)=>f?.support&&result.rows[i].strideM!=null);
@@ -538,15 +541,30 @@ function render(){
   q.push('Experimental measurements. Check against timing gates or radar.');
   say('quality',q.join(' · '));
   $('ticks').replaceChildren();$('contacts').replaceChildren();
+  const lines=!fly&&after.length>0;
+  $('landingStrip').classList.toggle('shinChart',lines);
+  show('shinHeader',lines);show('groundNote',lines);show('landingsTitle',!lines);
+  show('autoGround',lines&&result.ground.source==='marked');
+  $('contacts').setAttribute('aria-label',lines?'Shin angles at first touchdown. Choose a step to open its frame.':'Go to landing');
+  if(lines){
+    const source={contacts:'Ground estimated from landings',level:'Assumes a level video',marked:'Ground marked by hand'};
+    const direction=result.shinDir===1?'Running right':'Running left';
+    const count=after.length===1?'1 step':after.length+' steps';
+    say('groundNote',count+' · '+direction+' · '+source[result.ground.source]+' · 90° is upright.'+
+      (rows.some(r=>r.shinDeg==null)?' Use Mark shin in Steps to fill a gap.':''));
+  }
   for(const [i,c] of after.entries()){
     const el=document.createElement('i');
     el.style.left=100*(c.t-run.from)/(run.to-run.from)+'%';$('ticks').append(el);
     const button=document.createElement('button');
-    button.textContent=i+1;button.setAttribute('aria-label','Landing '+(i+1)+' at '+fmt(c.t,3,' s'));
-    button.onclick=()=>goContact(i);$('contacts').append(button);
+    if(lines)drawShinStep(button,rows[i].shinDeg,result.shinDir,i+1);
+    else button.textContent=i+1;
+    const reading=lines?(rows[i].shinDeg==null?', shin angle unavailable':', shin '+fmt(rows[i].shinDeg,0,' degrees')):'';
+    button.setAttribute('aria-label','Landing '+(i+1)+' at '+fmt(c.t,3,' s')+reading);
+    button.onclick=()=>{if(lines)$('bones').checked=true;goContact(i)};$('contacts').append(button);
   }
   show('traces',!!after.length||!!path.length);
-  document.querySelector('.contactLine').hidden=!after.length;
+  show('landingStrip',!!after.length);
   show('chart',!!path.length||rows.some(r=>[r.shinDeg,r.trunkDeg,r.landingKneeDeg,r.lengthM].some(Number.isFinite)));
   drawPlot();table();formatWarnings();refresh();
   scheduleAnalysis();
@@ -668,6 +686,8 @@ for(const id of ['curve','lengthCurve','angleCurve'])$(id).onchange=()=>{drawPlo
 $('known').onchange=()=>{if(!$('known').reportValidity())$('known').value='';render()};
 $('startKind').onchange=()=>{
   const kind=$('startKind').value;
+  if(run.start.kind==='fly'&&kind!=='fly'&&$('angleCurve').value==='shinDeg')$('angleCurve').value='trunkDeg';
+  if(run.start.kind!=='fly'&&kind==='fly'&&$('angleCurve').value==='trunkDeg')$('angleCurve').value='shinDeg';
   run.start={kind,t:kind==='fly'?null:run.start.t??run.detected.t,auto:false};
   render();
 };
@@ -702,18 +722,46 @@ function markContact(existing=null){
     stopAction();render();
   });
 }
+function setGround(slope){
+  stopAction();
+  run.markedSlope=clip.markedSlope=slope;
+  render();
+}
+on('autoGround',()=>setGround(null));
+on('markGround',()=>{
+  stopAction();
+  startAction('Tap the track near one end of the running path.',a=>{
+    const time=video.currentTime;
+    mark=a;
+    startAction('Tap a second point farther along the same ground line.',b=>{
+      if(Math.abs(video.currentTime-time)>.5/run.fileHz){
+        stopAction();note('Mark both points on the same frame.');return;
+      }
+      const slope=(b.y-a.y)/(b.x-a.x);
+      if(Math.abs(a.x-b.x)<.14*canvas.width||Math.abs(slope)>.5){
+        say('tip','Choose a point farther across the frame on the same ground line.');return;
+      }
+      setGround(slope);
+    });
+  });
+});
 function markAngle(kind){
   const c=selected;
   stopAction();setTime(c.t+.05/run.fileHz);$('bones').checked=true;
   const shin=kind==='shin';
   startAction(shin?'Tap the centre of the landing ankle.':'Tap the centre of the hips.',a=>{
+    if(Math.abs(video.currentTime-c.t)>.5/run.fileHz){
+      stopAction();note('Choose the angle again to return to the touchdown frame.');return;
+    }
     mark=a;
     startAction(shin?'Tap the centre of the knee on the same leg.':'Tap the centre of the shoulders.',b=>{
-      if(Math.abs(video.currentTime-c.t)>.65/run.fileHz){
+      if(Math.abs(video.currentTime-c.t)>.5/run.fileHz){
         stopAction();note('Keep both points on the touchdown frame. Choose the angle again.');return;
       }
       if(Math.hypot(a.x-b.x,a.y-b.y)<.02*canvas.height){say('tip','Points too close. Tap the second joint again.');return}
-      checkpoint();c[kind]={a,b,angle:measuredAngle(a,b,run.info.dir,kind)};c.manual=true;
+      const angle=measuredAngle(a,b,shin?result.shinDir:run.info.dir,kind,result.ground.slope);
+      if(angle==null){say('tip','Tap the knee above the landing ankle.');return}
+      checkpoint();c[kind]={a,b,angle};c.manual=true;
       stopAction();render();
     });
   });

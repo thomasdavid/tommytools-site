@@ -204,11 +204,42 @@ export function nearest(items,t) {
 }
 
 const angleH=(a,b,d)=>Math.atan2(a.y-b.y,d*(b.x-a.x))*180/Math.PI;
-export function shinAngle(f,c,dir){
+// In display pixels y increases downwards. Rotate the ankle-to-knee
+// vector into a ground-aligned frame whose positive x is forward.
+export function shinFromGround(ankle,knee,dir,slope=0){
+  if(!good(ankle,.35)||!good(knee,.35)||!Number.isFinite(slope))return null;
+  const forward=(knee.x-ankle.x)*dir,up=ankle.y-knee.y;
+  const grade=slope*dir;
+  const normal=up+grade*forward;
+  return normal>0?Math.atan2(normal,forward-grade*up)*180/Math.PI:null;
+}
+
+// Use registered ground-contact positions across the run, never the
+// orientation of the toe relative to the heel. Reject short or noisy fits.
+export function groundReference(run,contacts){
+  if(Number.isFinite(run.markedSlope))return {source:'marked',slope:run.markedSlope};
+  const level={source:'level',slope:0},px=run.info.px;
+  if(!px||run.changing||run.perspective||contacts.length<3)return level;
+  const points=contacts.filter(p=>Number.isFinite(p.x)&&Number.isFinite(p.y));
+  const span=Math.max(...points.map(p=>p.x))-Math.min(...points.map(p=>p.x));
+  if(span<1.25*px)return level;
+  const slopes=points.flatMap((p,i)=>points.slice(i+1)
+    .filter(q=>Math.abs(p.x-q.x)>.45*px)
+    .map(q=>(q.y-p.y)/(q.x-p.x)));
+  const m=quantile(slopes);
+  if(slopes.length<3||Math.abs(m)>.15)return level;
+  const heights=points.map(p=>p.y-m*p.x),middle=quantile(heights);
+  const inliers=heights.filter(y=>Math.abs(y-middle)<.03*px).length;
+  if(inliers<Math.max(3,Math.ceil(.75*points.length)))return level;
+  return {source:'contacts',slope:m};
+}
+
+export function shinAngle(f,c,dir,slope=0){
   if (!f?.points || !c) return null;
   const p=f.points;
-  const i=Math.abs(p[31].x-c.x)<Math.abs(p[32].x-c.x)?0:1;
-  return good(p[27+i],.35)&&good(p[25+i],.35) ? angleH(p[27+i],p[25+i],dir) : null;
+  const gap=toe=>Number.isFinite(c.y)?distance(toe,c):Math.abs(toe.x-c.x);
+  const i=gap(p[31])<gap(p[32])?0:1;
+  return shinFromGround(p[27+i],p[25+i],dir,slope);
 }
 
 function slope(pairs){
@@ -249,7 +280,7 @@ export function classifyStart({samples,dir,px,moves},factor=1) {
   return fly;
 }
 
-export function startMetrics(info,start,factor) {
+export function startMetrics(info,start,factor,groundSlope=0) {
   const {samples,dir,px}=info;
   if(start.t==null || start.kind==='fly' || !samples.length||!px)return null;
   const set=nearest(samples,start.t);
@@ -274,7 +305,7 @@ export function startMetrics(info,start,factor) {
   return {set,lead,release:rel,push,
     projection:vx>0 && vy!=null?Math.atan2(vy,vx)*180/Math.PI:null,
     pushAngle:push?angleH(push.points[27+support],push.hip,dir):null,
-    setShin:shinAngle(set,lead,dir),
+    setShin:shinAngle(set,lead,dir,groundSlope),
     pushTime:rel!=null?(rel-set.t)/factor:null};
 }
 

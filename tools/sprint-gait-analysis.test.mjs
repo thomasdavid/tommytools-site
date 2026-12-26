@@ -496,3 +496,58 @@ test('imprecise recordings suppress times and gaps or changes of perspective pre
     run[flag]=false;
   }
 });
+import {groundReference,shinFromGround} from '../projects/sprint-gait-analysis/analysis.mjs';
+import {shinVector} from '../projects/sprint-gait-analysis/draw.mjs';
+
+test('shin inclination and rendered line follow the forward ground through roll and mirroring',()=>{
+  const ankle={x:54,y:115};
+  for(const dir of [1,-1])for(const tilt of [-6,0,4])for(const angle of [42,60,90,112]){
+    const rad=tilt*Math.PI/180;
+    const theta=angle*Math.PI/180;
+    const x=dir*Math.cos(theta),y=-Math.sin(theta);
+    const knee={x:ankle.x+60*(x*Math.cos(rad)-y*Math.sin(rad)),y:ankle.y+60*(x*Math.sin(rad)+y*Math.cos(rad))};
+    const measured=shinFromGround(ankle,knee,dir,Math.tan(rad));
+    near(measured,angle);near(measuredAngle(ankle,knee,dir,'shin',Math.tan(rad)),angle);
+    const line=shinVector(measured,dir);near(line.x,x);near(line.y,y);near(Math.hypot(line.x,line.y),1);
+  }
+  assert.equal(shinVector(null,1),null);
+  assert.equal(shinFromGround(ankle,ankle,1),null);
+  assert.equal(shinFromGround(ankle,{x:60,y:127},1),null);
+});
+test('each step uses the initial touchdown sample, independently of foot pitch and subsequent frames',()=>{
+  const run=prepare(flying(),{...options,mode:'standing'});
+  const [c]=run.contacts,frame=run.frames.find(f=>f.t===c.t);
+  const p=frame.points,side=c.side;
+  const ankle=p[27+side];
+  p[25+side]={x:ankle.x+40,y:ankle.y-40,v:1};
+  const first=calculate(run);
+  near(first.rows[0].shinDeg,45);near(first.shins[0].angle,45);
+  p[29+side]={x:ankle.x-10,y:ankle.y-20,v:1};
+  p[31+side]={x:c.x+4,y:c.y+5,v:1};
+  const later=run.frames[run.frames.indexOf(frame)+1];
+  later.points[25+side]={x:ankle.x-35,y:ankle.y-40,v:1};
+  near(calculate(run).rows[0].shinDeg,45);
+  p[25+side].v=.01;
+  assert.equal(calculate(run).rows[0].shinDeg,null);
+  p[25+side].v=1;
+  p[32-side]={...p[31+side]};
+  assert.equal(calculate(run).rows[0].shinDeg,null);
+});
+test('registered landings estimate track slope with a labelled level fallback and manual override',()=>{
+  const run={info:{px:200}};
+  const line=[0,170,340,510,680].map(x=>({x,y:200+.06*x}));
+  assert.equal(groundReference(run,line.slice(0,2)).source,'level');
+  near(groundReference(run,line).slope,.06);
+  line[2].y+=35;near(groundReference(run,line).slope,.06);
+  assert.equal(groundReference({...run,changing:true},line).source,'level');
+  assert.equal(groundReference({...run,markedSlope:0},line).source,'marked');
+  assert.equal(groundReference(run,[]).source,'level');
+  const manual=prepare([],{...options,manual:true,mode:'blocks'});
+  manual.contacts=[{t:.1,x:500,y:160,shin:{a:{x:500,y:150},b:{x:455,y:105}}},{t:.3,x:360,y:160}];
+  const initial=calculate(manual);near(initial.rows[0].shinDeg,45);assert.equal(initial.shinDir,-1);
+  manual.markedSlope=.1;
+  const edited=calculate(manual);near(edited.rows[0].shinDeg,45-Math.atan(.1)*180/Math.PI);
+  assert.equal(edited.data.shinReference,'marked');
+  assert.equal(edited.shins[0].angle,edited.rows[0].shinDeg);
+  assert.equal(edited.rows[1].shinDeg,null);
+});

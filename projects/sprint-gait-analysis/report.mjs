@@ -18,7 +18,7 @@ function fillShift(frames,f,i){
   return {...f,shift:{x:lerp('x'),y:lerp('y'),valid:true}};
 }
 
-export function prepare(frames,{ref,factor,mode,pan,scene,cameraMode='auto',suggested,motion,manual=false,from,to,fps,height,focused}){
+export function prepare(frames,{ref,factor,mode,pan,scene,cameraMode='auto',suggested,motion,manual=false,from,to,fps,height,focused,approximateTimestamps=false}){
   const cut=scene?.cuts?.length>0;
   const broadcast=scene?.pan||pan||cut||cameraMode==='broadcast'||(cameraMode==='auto'&&suggested==='broadcast');
   const automatic=motion?.shake?'handheld':scene?.camera??suggested??'static';
@@ -69,10 +69,10 @@ export function prepare(frames,{ref,factor,mode,pan,scene,cameraMode='auto',sugg
   const hz=fileHz*factor;
   const changeRatio=visible.length&&scene?.changes?scene.changes.filter(t=>t>=first&&t<=last).length/visible.length:scene?.changeRatio;
   const repeated=changeRatio<.62;
-  const precise=hz>=59&&!repeated&&(!actual||quantile(intervals,.95)<1.9*actual);
+  const precise=hz>=59&&!repeated&&!approximateTimestamps&&(!actual||quantile(intervals,.95)<1.9*actual);
   if(repeated)issues.push('Many nearly identical frames. Check for slow motion or a screen recording.');
   if(!precise)issues.push('Limited time resolution. Contact and flight times are hidden.');
-  return {frames,info,factor,from,to,height,ref,focused,manual,start,detected,coverage,contacts,issues,usable:!!usable,changing,camera,corrected,motion,perspective,precise,hz,fileHz};
+  return {frames,info,factor,from,to,height,ref,focused,manual,start,detected,coverage,contacts,issues,usable:!!usable,changing,camera,corrected,motion,perspective,precise,hz,fileHz,repeated,approximateTimestamps};
 }
 
 export function measuredAngle(a,b,dir,kind){
@@ -97,22 +97,34 @@ export function calculate(run,known){
     const lengthM=prev?.valid?prev.length:initial&&startDistance>.1&&startDistance<2.8?startDistance:null;
     const frame=nearest(run.frames,r.t),point=nearest(path,r.t);
     const nearby=frame?.points&&Math.abs(frame.t-r.t)/factor<=.75/hz;
-    const matches=nearby&&[31,32].some(j=>{
+    const angles=nearby?poseAngles(frame.points,info.dir):null;
+    const toes=nearby?[31,32].map(j=>{
       const toe=frame.points[j];
-      return toe.v>=.35&&Math.hypot(toe.x-after[i].x,toe.y-after[i].y)<info.px*.13;
-    });
-    const timed=prev&&prev.dt>=.115&&prev.dt<=.55;
+      return toe.v>=.35?Math.hypot(toe.x-after[i].x,toe.y-after[i].y):Infinity;
+    }):[Infinity,Infinity];
+    const matches=Math.min(...toes)<info.px*.13;
+    // At crossings the supporting knee is ambiguous. Withhold the pair
+    // rather than assigning a left or right limb from the pose index.
+    const support=matches&&Math.abs(toes[0]-toes[1])>info.px*.045?Number(toes[1]<toes[0]):null;
+    const timed=prev&&prev.dt>=.115&&prev.dt<=.55&&(prev.valid||avg.scale===null);
     const close=point&&Math.abs(point.t-r.t)/factor<.06;
-    return {step:i+1,timeS:(r.t-zero)/factor,lengthM,
+    return {step:i+1,timeS:(r.t-zero)/factor,lengthM,edited:!!r.manual,
       intervalMs:timed?ms(prev.dt):initial?ms((r.t-start.t)/factor):null,
       contactMs:precise?ms(r.contact):null,flightMs:precise?ms(r.flight):null,
       cadenceHz:timed?1/prev.dt:null,speedMps:prev?.speed??null,
       hipSpeedMps:close?point.speed:null,accelerationMps2:close?point.acc:null,
       shinDeg:r.shin?.angle??(matches?shinAngle(frame,after[i],info.dir):null),
-      trunkDeg:r.trunk?.angle??(nearby?poseAngles(frame.points,info.dir)?.lean??null:null)};
+      trunkDeg:r.trunk?.angle??angles?.lean??null,
+      landingKneeDeg:support==null?null:angles?.knee[support]??null,
+      swingKneeDeg:support==null?null:angles?.knee[1-support]??null};
   });
   const data={start:start.kind,scale:ref?'standing':'pose',heightCm:height,fps:hz,
+    camera:run.camera,stabilised:run.corrected,perspective:!!run.perspective,repeated:run.repeated,manual:run.manual,
+    distanceEnabled:usable,timingReliable:precise,approximateTimestamps:run.approximateTimestamps,
     speedMps:avg.speed,hipSpeedMps:avg.hipSpeed,stepM:avg.step,cadenceHz:avg.cadence,strideM:avg.stride,
+    strideHz:avg.strideHz,contactMs:precise?ms(avg.contact):null,flightMs:precise?ms(avg.flight):null,
+    validIntervals:usable?avg.n:null,intervalDistanceM:avg.n?avg.metres:null,intervalDurationS:avg.n?avg.duration:null,
+    setTrunkDeg:launch?poseAngles(launch.set.points,info.dir)?.lean??null:null,
     projectionDeg:!changing?launch?.projection??null:null,frontShinDeg:launch?.setShin??null,
     pushAngleDeg:launch?.pushAngle??null,pushMs:launch?ms(launch.pushTime):null,
     coverage,knownMaxMps:known,steps:rows,splits:(split?.entries||[]).filter(f=>f.time!=null)

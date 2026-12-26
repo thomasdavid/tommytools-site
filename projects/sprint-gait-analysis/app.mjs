@@ -2,7 +2,7 @@ import {clamp,nearest,poseAngles} from './analysis.mjs?v=2';
 import {frameLimit,readClip,scanVideo,analyseClip,contactSheet,seek,createPose,waitVideo} from './video.mjs?v=3';
 import {cameras} from './camera.mjs';
 import {cameraSettings,cameraLabel,phoneMotion,motionSummary,levelLabel,bodyGuide,rangeLabel,measureLane} from './capture.mjs';
-import {prepare,calculate,types,measuredAngle} from './report.mjs?v=2';
+import {prepare,calculate,types,measuredAngle} from './report.mjs?v=4';
 import {pointOnVideo,paint,plot} from './draw.mjs';
 
 const $=id=>document.getElementById(id);
@@ -17,6 +17,8 @@ const goViewer=()=>$('viewer').scrollIntoView({block:'nearest'});
 let clip=null, reference=null, pins=[], run=null, result=null;
 let action=null, mark=null, pending=null, live=null, history=[],selected=null;
 let generation=0,review=null,zoom=1,centre=null;
+let analysisKey=null,reviewTimer=null;
+const analysisCache=new Map();
 let reading=null,finder=null;
 let lane=null;
 function magnify(point){
@@ -48,13 +50,13 @@ function mode(state){
 }
 function clear(){
   reading?.abort();reading=null;finder?.abort();finder=null;setScanning(false);
-  zoom=1;say('zoom','2×');magnify();generation++;review?.abort();pending?.abort();closeCamera();video.pause();
+  zoom=1;say('zoom','2×');magnify();generation++;stopReview();analysisCache.clear();pending?.abort();closeCamera();video.pause();
   clip?.input?.dispose();clip=null;reference=null;pins=[];run=result=selected=null;
   stopAction();history=[];
   const old=video.getAttribute('src');
   video.removeAttribute('src');video.load();
   if(old?.startsWith('blob:'))URL.revokeObjectURL(old);
-  $('include').checked=false;$('cameraMode').value='auto';show('scanBand',false);
+  $('visualOption').open=false;$('cameraMode').value='auto';show('scanBand',false);
   show('devicePanel',false);show('rangeStatus',false);
   $('mode').value='auto';$('factor').value='1';$('known').value='';
   $('more').open=false;$('bones').checked=true;$('playback').value='1';video.playbackRate=1;
@@ -323,7 +325,8 @@ async function analyse(manual){
     },abort.signal);
     if(abort.signal.aborted)return;
     const motion=clip.capture?motionSummary(clip.capture.motion,from,to):null;
-    const analysis=prepare(frames,{...settings,scene:manual?null:clip.scene,motion});
+    const analysis=prepare(frames,{...settings,scene:manual?null:clip.scene,motion,
+      approximateTimestamps:!!(clip.unknown||(!manual&&clip.fallback))});
     if(!manual&&!analysis.info.samples.length)throw Error('No clear pose found. Check the trim, reselect the runner or mark steps manually.');
     run=analysis;history=[];selected=null;pending=null;
     mode('result');tab(manual?'steps':'overview');render();
@@ -337,7 +340,7 @@ async function analyse(manual){
 on('scan',()=>analyse(false));on('manual',()=>analyse(true));
 on('cancel',()=>{pending?.abort();say('progressMsg','Stopping…')});
 on('edit',()=>{
-  zoom=1;say('zoom','2×');magnify();review?.abort();stopAction();video.pause();run=result=null;history=[];selected=null;
+  zoom=1;say('zoom','2×');magnify();stopReview();stopAction();video.pause();run=result=null;history=[];selected=null;
   $('ticks').replaceChildren();mode('setup');note('');refresh();goViewer();
 });
 function tab(name){
@@ -373,7 +376,6 @@ function formatWarnings(){
   note(warnings.join(' '));
 }
 function render(){
-  review?.abort();say('feedback','');$('ask').disabled=false;
   result=calculate(run,num('known')||null);
   const {data,avg,rows,launch,split,path,after}=result;
   const kind=run.start.kind,fly=kind==='fly';
@@ -416,9 +418,7 @@ function render(){
   $('ticks').replaceChildren();
   for(const c of after){const el=document.createElement('i');el.style.left=c.t/clip.duration*100+'%';$('ticks').append(el)}
   table();formatWarnings();refresh();
-  $('include').disabled=!run.info.samples.length||!run.info.px;
-  if($('include').disabled)$('include').checked=false;
-  frameNotice();
+  scheduleAnalysis();
 }
 function drawPlot(){
   const {path}=result;
@@ -522,56 +522,130 @@ on('add',()=>markContact());
 on('undo',()=>{if(history.length){stopAction();run.contacts=history.pop();selected=null;render()}});
 function round(k,v){return typeof v==='number'?+v.toFixed(4):v}
 on('export',()=>{
-  const keys=['step','timeS','lengthM','intervalMs','contactMs','flightMs','cadenceHz','speedMps','hipSpeedMps','accelerationMps2','shinDeg','trunkDeg'];
+  const keys=['step','timeS','lengthM','intervalMs','contactMs','flightMs','cadenceHz','speedMps','hipSpeedMps','accelerationMps2','shinDeg','trunkDeg','landingKneeDeg','swingKneeDeg'];
   const {steps,splits,...meta}=result.data;
   const capture=clip.capture;
-  const cameraData={camera:run.camera,stabilised:run.corrected,sourceWidth:clip.w,sourceHeight:clip.h,
+  const cameraData={sourceWidth:clip.w,sourceHeight:clip.h,
     zoom:capture?.settings.zoom,rollDeg:run.motion?.roll,tiltDeg:run.motion?.tilt,
     phoneRotationP90DegS:run.motion?.spin,arLaneDistanceM:capture?.range?.distance,arCameraHeightM:capture?.range?.height};
-  const rows=[['metric','value'],...Object.entries(meta),...Object.entries(cameraData).filter(([,v])=>v!=null),['distanceEnabled',run.usable],['timingReliable',run.precise],[],[...keys,'fileTimeS','toeOffFileS','edited','shinEdited','trunkEdited']];
+  const rows=[['metric','value'],...Object.entries(meta),...Object.entries(cameraData).filter(([,v])=>v!=null),[],[...keys,'fileTimeS','toeOffFileS','edited','shinEdited','trunkEdited']];
   steps.forEach((s,i)=>rows.push([...keys.map(k=>s[k]),result.after[i].t,result.after[i].off,!!result.after[i].manual,!!result.after[i].shin,!!result.after[i].trunk]));
   rows.push([],['metres','seconds','source'],...splits.map(s=>[s.metres,s.seconds,s.source]),[],['fileTimeS','elapsedS','hipDistanceM','hipSpeedMps','accelerationMps2'],...result.path.map(p=>[p.t,p.time,p.x,p.speed,p.acc]));
   const csv=rows.map(row=>row.map(v=>round('',v)??'').join(',')).join('\r\n');
   const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
   const link=document.createElement('a');link.href=url;link.download='sprint-analysis.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
 });
-function frameNotice(){
-  say('framePrivacy',$('include').checked?'The crops may show nearby athletes or spectators. Only share images you have permission to send.':'Only measurements and the selected start type will be sent. Your name, filename and video are excluded.');
+function stopReview(){
+  clearTimeout(reviewTimer);reviewTimer=null;
+  review?.abort();review=null;analysisKey=null;
+  $('visualOption').open=false;
+  $('copyData').value='';show('copyData',false);
+  say('copy','Copy measurements');
 }
-$('include').onchange=frameNotice;
+function analysisStatus(text,link,retry=false){
+  say('aiStatus',text);show('aiStatus',!!text);
+  show('analysisJump',!!link);say('analysisJump',link?link+' ↓':'');
+  show('ask',retry);$('visualCheck').disabled=!!review;
+}
+on('analysisJump',()=>{
+  tab('overview');$('analysisReport').scrollIntoView({block:'start',behavior:'smooth'});
+});
 on('copy',async()=>{
   const text=JSON.stringify(result.data,round,2);
-  try{await navigator.clipboard.writeText(text);say('copy','Copied');setTimeout(()=>say('copy','Copy measurements for a coach'),2400)}
-  catch{const box=document.createElement('textarea');box.value=text;$('feedback').replaceChildren(box);box.select()}
+  try{await navigator.clipboard.writeText(text);say('copy','Copied');setTimeout(()=>say('copy','Copy measurements'),2400)}
+  catch{$('copyData').value=text;show('copyData');$('copyData').select()}
 });
-on('ask',async()=>{
-  if(!result.rows.length){say('feedback','Add a landing under Steps before requesting a review.');return}
-  if(result.rows.length>45){say('feedback','Trim to 45 landings or fewer.');return}
-  const job=review=new AbortController(),report=result.data;
-  $('ask').disabled=true;say('feedback','Preparing your review…');
+
+function presentAnalysis(answer,withFrames=false){
+  const out=$('feedback'),f=answer.feedback;
+  out.replaceChildren();
+  function section(title,value){
+    if(!value)return;
+    const block=document.createElement('div'),p=document.createElement('p');
+    if(title){
+      const h=document.createElement('h3');h.textContent=title;block.append(h);
+    }else block.className='finding';
+    p.textContent=value;block.append(p);out.append(block);
+  }
+  section(null,f.assessment);
+  for(const [key,title] of Object.entries({mechanics:'Body angles',rhythm:'Contact and stride',speed:'Speed and acceleration',limitations:'Measurement limits'}))section(title,f[key]);
+  if(withFrames)section('Start in the images',types[f.visualStart]||types.unclear);
+  say('aiModel',answer.model.replace(/^gpt-/,'GPT‑').replace(/-terra$/,' Terra'));
+  analysisStatus('','Read AI analysis');
+}
+
+function scheduleAnalysis(){
+  const data=result.data;
+  const key=JSON.stringify(data,round);
+  if(key===analysisKey)return;
+  const changed=analysisKey!==null;
+  stopReview();analysisKey=key;
+  say('feedback','');say('aiModel','');
+  show('visualOption',false);
+  if(!$('autoReview').checked){
+    analysisStatus('Measurements kept on this device. Automatic analysis is off.','');
+    return;
+  }
+  const launch=[data.frontShinDeg,data.setTrunkDeg,data.pushAngleDeg,data.projectionDeg,data.pushMs].some(Number.isFinite);
+  const timed=data.steps.some((s,i)=>i>0&&Number.isFinite(s.intervalMs));
+  if(!launch&&!timed){
+    analysisStatus('Analysis starts once there are two timed landings or a measurable start.','');
+    return;
+  }
+  if(data.steps.length>45){
+    analysisStatus('AI analysis supports up to 45 landings. Your full measurements are available in the CSV.','');
+    return;
+  }
+  show('visualOption',!!(run.info.samples.length&&run.info.px&&data.steps.length));
+  if(analysisCache.has(key)){
+    presentAnalysis(analysisCache.get(key));return;
+  }
+  analysisStatus(changed?'Updating analysis after your edits…':'Analysing the measurements…','Analysis in progress');
+  // Group successive corrections. Scrubbing, zooming and changing tabs are free.
+  reviewTimer=setTimeout(()=>analyseMeasurements(false),changed?3500:300);
+}
+
+async function analyseMeasurements(withFrames){
+  if(!run||!result||!analysisKey||review||!$('autoReview').checked)return;
+  clearTimeout(reviewTimer);reviewTimer=null;
+  const job=review=new AbortController(),key=analysisKey;
+  const timeout=setTimeout(()=>job.abort(),65000);
+  analysisStatus(withFrames?'Preparing the selected frames…':'Analysing the measurements…','Analysis in progress');
   try{
     let still;
-    if($('include').checked){
+    if(withFrames){
       video.pause();
       const times=[run.start.t??run.info.samples[0].t,...result.after.slice(0,2).map(c=>c.t)];
       const frames=times.map(t=>nearest(run.frames,t));
-      if(frames.some((f,i)=>!f?.points||Math.abs(f.t-times[i])>.08*run.factor))throw Error('Missing athlete at a selected frame. Untick the images or reselect the athlete.');
+      if(frames.some((f,i)=>!f?.points||Math.abs(f.t-times[i])>.08*run.factor))throw Error('The runner is unclear in the selected frames. The measurements are unchanged.');
       still=await contactSheet(video,clip,times,frames,run.info.px);
+      job.signal.throwIfAborted();say('aiStatus','Checking the frames alongside the measurements…');
     }
-    job.signal.throwIfAborted();say('feedback','Reviewing the recorded steps…');
     const response=await fetch('https://chart.tommytools.dev/api/sprint-coach',{
-      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({report,still},round),signal:job.signal,credentials:'omit'});
-    const answer=await response.json();
-    if(!response.ok)throw Error(answer.error||'Review unavailable. Please try again later.');
-    if(job.signal.aborted)return;
-    const out=$('feedback'),f=answer.feedback;out.replaceChildren();
-    function section(name,value){const h=document.createElement('h3'),p=document.createElement('p');h.textContent=name;p.textContent=value;out.append(h,p)}
-    if(still)section('Visual start check',types[f.visualStart]);
-    for(const [key,title] of Object.entries({assessment:'What the clip shows',priority:'One priority',cue:'Cue',practice:'Try this',retest:'How to check',limitations:'Limits'}))section(title,f[key]);
-    section('AI review',answer.model+' · Check these suggestions against the video.');
-  }catch(e){if(!job.signal.aborted)say('feedback',e.message||'AI review unavailable. Your local results are unchanged.')}
-  finally{if(review===job)$('ask').disabled=false}
-});
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({report:JSON.parse(key),still}),
+      signal:job.signal,credentials:'omit'});
+    const answer=await response.json().catch(()=>({}));
+    if(job!==review||job.signal.aborted)return;
+    if(!response.ok)throw Error(answer.error||'AI analysis unavailable. The measurements are still available.');
+    if(answer.analysisOnly!==true||!answer.feedback?.assessment||typeof answer.model!=='string')throw Error('No analysis returned. Your measurements are unchanged.');
+    if(!withFrames){
+      if(analysisCache.size>=12)analysisCache.delete(analysisCache.keys().next().value);
+      analysisCache.set(key,answer);
+    }
+    presentAnalysis(answer,withFrames);
+  }catch(e){
+    if(job!==review)return;
+    const message=job.signal.aborted?'Analysis timed out. Your measurements are still available.':
+      e instanceof TypeError?'Could not reach the analysis service. The measurements are still available.':e.message;
+    analysisStatus(message,withFrames?'View analysis':'Analysis unavailable',!withFrames);
+  }finally{
+    clearTimeout(timeout);
+    if(job===review){review=null;$('visualCheck').disabled=false}
+  }
+}
+on('ask',()=>analyseMeasurements(false));
+on('visualCheck',()=>analyseMeasurements(true));
+
 
 if(navigator.xr?.isSessionSupported){
   navigator.xr.isSessionSupported('immersive-ar').then(ok=>show('range',ok)).catch(()=>{});

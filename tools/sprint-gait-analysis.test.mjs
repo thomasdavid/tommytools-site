@@ -215,3 +215,51 @@ test('AR setup accepts a stable horizontal surface below the phone',()=>{
   assert.deepEqual(stableRange(Array(12).fill(range)),range);
   hit.transform.matrix[5]=.1;assert.equal(groundSample(view,hit),null);
 });
+
+test('the AI measurement report preserves landing, flight, angle and stride definitions',()=>{
+  const run=prepare(flying(120),{...options,scene:{camera:'static'}});
+  const {data}=calculate(run);
+  assert.equal(data.camera,'static');
+  assert.equal(data.steps.length,8);assert.equal(data.validIntervals,7);
+  near(data.intervalDistanceM,11.2);near(data.intervalDurationS,1.4);
+  near(data.stepM,1.6);near(data.strideM,3.2);near(data.strideHz,2.5);
+  near(data.contactMs,100);near(data.flightMs,100);
+  near(data.steps[0].contactMs,100);near(data.steps[0].flightMs,100);
+  assert.equal(data.steps[0].speedMps,null);
+  near(data.steps[1].speedMps,8);near(data.steps[1].cadenceHz,5);
+  near(data.steps[1].landingKneeDeg,180);near(data.steps[1].swingKneeDeg,180);
+  near(data.steps[1].shinDeg,90);near(data.steps[1].trunkDeg,0);
+  assert.equal(data.timingReliable,true);
+  assert(!('frames' in data));assert(!('points' in data.steps[0]));
+});
+
+test('AI step rates exclude rejected intervals but preserve timing without distance scale',()=>{
+  const run=prepare(flying(120),{...options,fps:120});
+  run.contacts[1].x=run.contacts[0].x;
+  const step=calculate(run).data.steps[1];
+  assert.equal(step.cadenceHz,null);assert.equal(step.intervalMs,null);
+  assert.equal(step.speedMps,null);assert.equal(step.lengthM,null);
+  const timed=calculate({...run,usable:false}).data.steps[1];
+  near(timed.cadenceHz,5);near(timed.intervalMs,200);
+  assert.equal(timed.speedMps,null);assert.equal(timed.lengthM,null);
+});
+test('unsupported contact times stay absent at both summary and step level',()=>{
+  for(const [rate,extra] of [[30,{}],[120,{scene:{changeRatio:.2}}],[120,{approximateTimestamps:true}]]){
+    const {data}=calculate(prepare(flying(rate),{...options,fps:rate,...extra}));
+    assert.equal(data.contactMs,null);assert.equal(data.flightMs,null);
+    assert.equal(data.timingReliable,false);
+    assert(data.steps.every(s=>s.contactMs===null&&s.flightMs===null));
+  }
+});
+test('a change in visible size withholds acceleration without removing the speed cross-check',()=>{
+  const frames=flying(60);
+  for(const f of frames){
+    for(const p of new Set(f.points))p.y=100+(p.y-100)*(1+f.t*.12);
+  }
+  const run=prepare(frames,{...options,fps:60});
+  assert.equal(run.perspective,true);
+  const {data}=calculate(run);
+  assert.equal(data.perspective,true);assert(data.steps.length>=3);
+  assert(data.steps.every(s=>s.accelerationMps2===null));
+  assert(data.hipSpeedMps>0);
+});

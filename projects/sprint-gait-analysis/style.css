@@ -21,3 +21,20 @@
 #range{display:flex;margin:0 auto}#arOverlay{position:fixed;inset:0;display:grid;place-items:center}
 #arOverlay>span{font-size:40px;color:white;text-shadow:0 0 3px black}#arOverlay>div{position:absolute;bottom:5%;left:5%;right:5%;background:#102531ef;padding:18px;border-radius:8px;text-align:center}
 #arOverlay p{color:white}#arOverlay button{margin:8px}
+#aiChoice{margin-top:14px;font-size:14px;align-items:center}
+#aiChoice input{margin:0;accent-color:var(--link)}
+#aiPrivacy{font-size:12px;margin:4px 0 0 21px;line-height:1.45}
+#analysisJump{margin:14px 0 0;min-height:28px}
+#analysisReport{border-bottom:1px solid var(--stroke);padding-bottom:18px;margin-bottom:26px;scroll-margin-top:18px}
+#analysisReport .line{flex-wrap:wrap}
+#aiModel{font-size:13px;font-weight:650;color:var(--muted)}
+#feedback{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 36px;margin-top:12px}
+#feedback p{margin:4px 0 0;line-height:1.55}
+#feedback .finding{grid-column:1/-1}
+#feedback .finding p{font-size:clamp(17px,1.55vw,21px);line-height:1.35;color:var(--ink);font-weight:600;max-width:76ch}
+#insightActions{justify-content:flex-start;gap:6px 20px;margin-top:12px}
+#insightActions details,#insightActions #copy{margin:0;border:0;padding:0}
+#insightActions summary{font-size:14px;color:var(--link)}
+#insightActions p{max-width:65ch}
+#copyData{width:100%;margin-top:10px;height:120px}
+@media(max-width:680px){#feedback{grid-template-columns:1fr;gap:14px}#analysisReport .line{gap:4px 12px}}

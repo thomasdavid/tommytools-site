@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#122531">
   <title>Sprint Gait Analysis — Tommy Tools</title>
   <link rel="icon" href="/611e7a94-79a0-4794-a9b9-d9aaa719858f.png">
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=4">
   <link rel="preload" href="../are-they-still-alive/fonts/anton.woff2" as="font" type="font/woff2" crossorigin>
 </head>
 <body>
@@ -70,7 +70,7 @@
           <button id="range" class="link" hidden>Measure lane with AR</button>
           <p id="rangeStatus" hidden></p>
           <input type="file" id="camera" accept="video/*" capture="environment" hidden>
-          <p class="privacy"><svg><use href="#lock"/></svg>Video processing runs on your device.</p>
+          <p class="privacy"><svg><use href="#lock"/></svg>Video stays on your device. Optional AI analysis uses the measurements.</p>
         </div>
         <div id="devicePanel" hidden>
           <h3 id="deviceHeading">Camera check</h3>
@@ -103,6 +103,8 @@
               <p id="scaleNote">Automatic scale uses body proportions. For a better reference, pause on the athlete standing upright at the same distance.</p>
               <div class="line"><button class="link" id="calibrate">Mark standing height</button><button class="link" id="clearScale" hidden>Clear</button></div>
             </details>
+            <label class="check" id="aiChoice"><input type="checkbox" id="autoReview" checked aria-describedby="aiPrivacy">Automatic AI analysis</label>
+            <p id="aiPrivacy">Send height and measurements to OpenAI after analysis and edits. Video and images stay on this device.</p>
             <button id="scan" class="primary">Analyse run <svg><use href="#arrow"/></svg></button>
             <button id="manual" class="link">Mark steps manually</button>
           </div>
@@ -113,6 +115,7 @@
         <div class="tiny" id="resultMeta"></div>
         <div class="score"><strong id="meanSpeed">—</strong> <b id="unit">m/s</b><span id="scoreLabel">Average step speed</span></div>
         <dl id="numbers"></dl>
+        <button id="analysisJump" class="link" hidden></button>
         <div class="line bottom"><button id="edit" class="link">Edit setup</button><button id="jump" class="link">Review steps ↓</button></div>
       </div>
     </aside>
@@ -126,9 +129,24 @@
   </div>
   <section id="results" hidden>
     <div class="tabs"><div class="tablist" aria-label="Report views">
-      <button data-tab="overview">Overview</button><button data-tab="steps">Steps</button><button data-tab="coach">AI coach</button>
+      <button data-tab="overview">Overview</button><button data-tab="steps">Steps</button>
     </div><button id="export" class="link">Export CSV ↓</button></div>
     <div id="overview" class="tab">
+      <section id="analysisReport" aria-labelledby="insightTitle">
+        <div class="line"><h2 id="insightTitle">AI analysis</h2><span id="aiModel"></span></div>
+        <p id="aiStatus" role="status"></p>
+        <div id="feedback" aria-live="polite"></div>
+        <div class="line" id="insightActions">
+          <button class="minor" id="ask" hidden>Retry analysis</button>
+          <button class="link" id="copy">Copy measurements</button>
+          <details id="visualOption" hidden>
+            <summary>Optional visual check</summary>
+            <p>Up to three cropped frames and the measurements go to OpenAI. Crops may include other people. Only share images you have permission to send.</p>
+            <button class="minor" id="visualCheck">Send frames for analysis</button>
+          </details>
+        </div>
+        <textarea id="copyData" aria-label="Run measurements" hidden readonly></textarea>
+      </section>
       <div class="reportGrid">
         <div>
           <div class="line"><h2>Run profile</h2><select id="curve" aria-label="Plot metric"><option value="speed">Speed · m/s</option><option value="acc">Acceleration · m/s²</option></select></div>
@@ -155,17 +173,6 @@
       <div id="stepEditor" class="actions"></div>
       <p>Each row ends at a landing. Use the 2× control to check small landmarks. Contact and flight refer to the support and airborne phases that follow it. The shin angle is measured from the forward horizontal and trunk lean from vertical. A dash means insufficient evidence.</p>
     </div>
-    <div id="coach" class="tab" hidden>
-      <div class="reportGrid">
-        <div><h2>AI coaching</h2><p>Request one technical priority, a cue and a way to test it. This sends your measurements to OpenAI through Tommy Tools and uses API credits.</p>
-          <label class="check"><input type="checkbox" id="include"> Include up to three cropped video frames for a visual check of the start and first landings</label>
-          <p id="framePrivacy">Only numbers and the selected start type will be sent. Your name, filename and video are excluded.</p>
-          <button class="primary" id="ask">Get AI coaching <svg><use href="#arrow"/></svg></button>
-          <button class="link" id="copy">Copy measurements for a coach</button>
-        </div>
-        <div id="feedback" aria-live="polite"></div>
-      </div>
-    </div>
     <p id="quality"></p>
   </section>
   <footer><span>Tommy Tools / Sports</span><button class="link" id="methodBtn">How we calculate results</button></footer>
@@ -179,7 +186,8 @@
   <h3>Check playback speed</h3><p>Use the original file. Keep Real time for a normal-speed file, even one recorded at 240 fps. If a 240 fps clip was exported at 30 fps with all frames preserved, choose ⅛ speed. Trim to a constant-speed section. Review playback controls do not change the calculation.</p>
 </dialog>
 <dialog id="method"><form method="dialog"><button aria-label="Close">×</button></form>
-  <h2>How it works</h2><p>A quick on-device AI scan looks for sustained movement and suggests a section to analyse. MediaPipe tracks body landmarks. Mediabunny reads frame timestamps. If the browser needs help playing a short HEVC video, FFmpeg converts a temporary copy locally. These tools download from jsDelivr and Google. Only an explicit AI coaching request sends data to the coaching service.</p>
+  <h2>How it works</h2><p>A quick on-device AI scan looks for sustained movement and suggests a section to analyse. MediaPipe tracks body landmarks. Mediabunny reads frame timestamps. If the browser needs help playing a short HEVC video, FFmpeg converts a temporary copy locally. These tools download from jsDelivr and Google.</p>
+  <h3>AI analysis</h3><p>Automatic analysis sends your height, measurements, start type and recording quality indicators to OpenAI through Tommy Tools when the results are ready and after corrections. Turn it off before analysis to keep those data on this device. The video and filename stay local. Only the optional visual check sends cropped frames.</p>
   <h3>Camera and timing</h3><p>The scan estimates camera motion from the background. Fixed shots use the original positions. For small handheld movements, the tool aligns positions to the first frame while the overlay follows the original video. Zooms, cuts, sustained pans and unreliable alignment can prevent distance measurements. Check the suggested camera and run type under Adjust analysis. Timing assumes normal playback unless you choose a slow-motion factor.</p>
   <h3>Height and distance</h3><p>Automatic scale estimates standing height in pixels across frames using ear, shoulder, hip, knee and ankle distances, with 11% allowed for the crown and feet. This is an experimental proportion. A standing reference overrides it. Both methods assume constant depth and a level, side-on camera. A 3% scale error changes estimated distances and speeds by 3%.</p>
   <h3>Steps and strides</h3><p>Low, nearly stationary shoe positions suggest contacts. Review the first and last visible contact frames. To correct an angle, choose a step and mark the ankle and knee, or hips and shoulders, on that frame. A step runs between consecutive opposite-foot landings. A stride covers two steps. Average speed equals total valid step distance divided by total valid step time. Gaps and implausible intervals are excluded. The initial push is separate. In broadcast mode, mark landings by hand for cadence. Automatic contact detection assumes a fixed camera.</p>
@@ -190,5 +198,5 @@
   <span aria-hidden="true">+</span>
   <div><p role="status"></p><button class="primary">Use measurement</button><button class="minor">Cancel</button></div>
 </div>
-<script type="module" src="app.mjs?v=3"></script>
+<script type="module" src="app.mjs?v=4"></script>
 </body></html>

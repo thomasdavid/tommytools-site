@@ -1,0 +1,112 @@
+import {poseAngles,clamp,shinAngle} from './analysis.mjs';
+
+export function pointOnVideo(canvas,event) {
+  const box=canvas.getBoundingClientRect();
+  const scale=Math.min(box.width/canvas.width,box.height/canvas.height);
+  const x=(event.clientX-box.left-box.width/2)/scale+canvas.width/2;
+  const y=(event.clientY-box.top-box.height/2)/scale+canvas.height/2;
+  return x>=0 && x<=canvas.width && y>=0 && y<=canvas.height ? {x,y}:null;
+}
+
+export function paint(canvas,{image,points,dir=1,show=true,mark,pin,landing,step,atTouchdown}){
+  const c=canvas.getContext('2d'), w=canvas.width, h=canvas.height;
+  const zoom=canvas.getBoundingClientRect().width/(canvas.clientWidth||1)||1;
+  const k=Math.max(.65,w/Math.max(470,Math.min(canvas.clientWidth||730,860)),h/670)/Math.sqrt(zoom);
+  c.clearRect(0,0,w,h);
+  if(image)c.drawImage(image,0,0,w,h);
+  c.lineCap=c.lineJoin='round';
+  function line(a,b,color,width=2) {
+    c.beginPath();c.moveTo(a.x,a.y);c.lineTo(b.x,b.y);c.strokeStyle=color;c.lineWidth=width*k;c.stroke();
+  }
+  function dot(p,r,color){
+    c.fillStyle=color;c.beginPath();c.arc(p.x,p.y,r*k,0,Math.PI*2);c.fill();
+    c.strokeStyle='#071d28';c.lineWidth=1*k;c.stroke();
+  }
+  const labels=[];
+  function label(p,text,offset,color='#fff'){
+    c.font='bold '+(12*k)+'px system-ui';
+    const width=c.measureText(text).width+11*k, height=k*20;
+    const x=clamp(p.x+offset*k-(offset<0?width:0),2,w-width-2);
+    let y=clamp(p.y-height*.5,2,h-height-2);
+    for(const o of labels)if(x<o.x+o.width && x+width>o.x && Math.abs(y-o.y)<height)y=clamp(o.y+(o.y+2*height<h?1:-1)*height,1,h-height-1);
+    labels.push({x,y,width});
+    line(p,{x:clamp(p.x,x,x+width),y:y+height*.5},color,.85);
+    c.fillStyle='#0a1c26ed';c.fillRect(x,y,width,height-1);
+    c.fillStyle=color;c.fillText(text,x+5*k,y+14*k);
+  }
+  const p=points;
+  const angles=poseAngles(p,dir);
+  if(show&&angles){
+    const visible=i=>p[i]?.v>=.45;
+    const links=[[11,12],[23,24],[11,23],[12,24],[11,13],[13,15],[12,14],[14,16],[23,25],[25,27],[24,26],[26,28],[27,29],[28,30],[29,31],[30,32],[27,31],[28,32],[7,11],[8,12]];
+    for(const [a,b] of links)if(visible(a)&&visible(b)){
+      line(p[a],p[b],'#062334b3',3.6);
+      line(p[a],p[b],a%2===0?'#62f2ed':'#ffd36a',2);
+    }
+    for(const i of [7,8,11,12,13,14,15,16,23,24,25,26,27,28,29,30,31,32])if(visible(i)) dot(p[i],2.65,'#fff');
+    const hip={x:(p[23].x+p[24].x)/2,y:(p[23].y+p[24].y)/2};
+    const shoulder={x:(p[11].x+p[12].x)/2,y:(p[11].y+p[12].y)/2};
+    c.setLineDash([3*k,3*k]);line(hip,{x:hip.x,y:hip.y-Math.hypot(hip.x-shoulder.x,hip.y-shoulder.y)},'#fff',1.25);c.setLineDash([]);
+    if(!atTouchdown?.trunk)label(shoulder,'Trunk '+Math.round(angles.lean)+'°',-dir*27);
+    for(const [s,value] of angles.knee.entries()){
+      if(value==null)continue;
+      const pivot=p[25+s],a=p[23+s],b=p[27+s];
+      const u=Math.atan2(a.y-pivot.y,a.x-pivot.x),v=Math.atan2(b.y-pivot.y,b.x-pivot.x);
+      c.beginPath();c.arc(pivot.x,pivot.y,Math.min(11*k,Math.hypot(a.x-pivot.x,a.y-pivot.y)*.45),u,v,Math.sin(v-u)<0);
+      c.strokeStyle='#fff';c.lineWidth=1.6*k;c.stroke();
+      label(pivot,Math.round(value)+'°',pivot.x>p[26-s].x?24:-24,s?'#62f2ed':'#ffd36a');
+    }
+    const foot=landing || (p[31].y>p[32].y?p[31]:p[32]);
+    const shin=shinAngle({points:p},foot,dir);
+    const ankle=Math.abs(foot.x-p[31].x)<Math.abs(foot.x-p[32].x)?27:28;
+    if(!atTouchdown?.shin&&shin!=null && visible(ankle)&&visible(ankle-2)){
+      line(p[ankle],{x:p[ankle].x+dir*22*k,y:p[ankle].y},'#fff',1);
+      label(p[ankle],'Shin '+Math.round(shin)+'°',dir*29);
+    }
+  }
+  if(atTouchdown&&show){
+    for(const key of ['shin','trunk']){
+      const m=atTouchdown[key];
+      if(!m)continue;
+      line(m.a,m.b,'#182a36',5);line(m.a,m.b,'#b3ff7e',3);
+      dot(m.a,3.8,'#b3ff7e');dot(m.b,3.8,'#b3ff7e');
+      label(m.b,(key==='shin'?'Shin ':'Trunk ')+Math.round(m.angle)+'°',dir*33,'#b3ff7e');
+    }
+  }
+  if(landing&&show){
+    dot(landing,4,'#ff754c');
+    if(step) label(landing,'#'+step,-dir*24,'#ffbc99');
+  }
+  if(pin){
+    const size=pin.size;
+    c.lineWidth=k*2;c.strokeStyle='#66f2e7';c.setLineDash([7*k,5*k]);
+    c.strokeRect(pin.x-.56*size,pin.floor-size,size*1.12,size);c.setLineDash([]);
+    dot(pin,5,'#66f2e7');
+  }
+  if(mark)dot(mark,5,'#ff7041');
+  return angles;
+}
+
+export function plot(target,path,metric,onSeek){
+  target.replaceChildren();
+  const samples=path.filter(f=>Number.isFinite(f[metric]));
+  if(samples.length<4)return;
+  const values=samples.map(p=>p[metric]);
+  const low=Math.min(Math.floor(Math.min(...values)),0),high=Math.max(1,Math.ceil(Math.max(...values)));
+  const max=path.at(-1).time || 1;
+  const x=t=>42+t/max*526, y=v=>172-(v-low)/(high-low)*148;
+  const parts=['<svg viewBox="0 0 588 211" role="img" aria-label="Estimated hip '+(metric==='acc'?'acceleration':'speed')+' by time">'];
+  for(let i=0;i<=4;i++){
+    const v=low+(high-low)*i/4;
+    parts.push('<path d="M42 '+y(v)+'h526" stroke="#ced9d8" stroke-width="1"/><text x="33" text-anchor="end" y="'+(y(v)+4)+'">'+Number(v.toFixed(1))+'</text>');
+    parts.push('<text x="'+x(max*i/4)+'" text-anchor="middle" y="196">'+(max*i/4).toFixed(2)+'</text>');
+  }
+  let d='';
+  for(const [i,p] of samples.entries()) d+=(!i||p.time-samples[i-1].time>.115?'M':'L')+x(p.time).toFixed(2)+' '+y(p[metric]).toFixed(2);
+  parts.push('<path d="'+d+'" stroke="#0a6272" fill="none" stroke-width="3"/><path id="cursor" stroke="#ed5724" d="M42 20v152" stroke-width="2"/></svg>');
+  target.innerHTML=parts.join('');
+  target.onclick=e=>{
+    const rect=target.getBoundingClientRect();
+    onSeek(path[0].t+clamp(((e.clientX-rect.left)*588/rect.width-42)/526,0,1)*(path.at(-1).t-path[0].t));
+  };
+}

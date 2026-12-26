@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 540" fill="none">
+<defs>
+ <pattern id="grid" width="46" height="46" patternUnits="userSpaceOnUse"><path d="M46 0H0V46" stroke="#7192a1" opacity=".19"/><path d="M0 2v-4h2v4z" fill="#7090a2" opacity=".45"/></pattern>
+ <linearGradient id="tail"><stop stop-color="#f86131" stop-opacity="0"/><stop offset="1" stop-color="#f86131" stop-opacity=".85"/></linearGradient>
+ <g id="runner">
+ <g fill="#b53a20">
+  <path d="M529 134 Q549 136 574 164L615 207 Q635 184 665 138L672 116L685 104Q690 103 689 112L686 120L702 111Q715 104 711 117L691 142L680 150Q644 243 617 244Q605 247 573 221L525 189Z"/>
+  <path d="M466 241 Q490 252 489 270Q463 318 397 351Q382 361 364 351L261 302L266 275L366 296L412 247Z"/>
+  <path d="M280 282L262 270L232 263Q218 259 213 275L205 317Q189 350 203 357L221 355L242 324L246 305L266 298Z"/>
+ </g>
+ <path d="M459 240 Q461 185 492 150Q516 124 548 126L559 119L588 132L573 157Q565 181 549 196L521 246L483 280L436 263Z" fill="#f35a30"/>
+ <path d="M535 137L547 120L547 92Q546 69 568 60Q592 50 612 71L617 85L615 94L624 107L617 110L614 122Q611 134 601 132L586 129L572 147Z" fill="#ff8451"/>
+ <path d="M547 111Q526 78 554 59Q573 44 600 54Q619 58 616 78L594 75L583 91L577 92Q566 80 565 99L567 107Z" fill="#db4825"/>
+ <path d="M571 132L582 113L553 121L546 132Z" fill="#ca4021"/>
+ <path d="M458 220L478 235L528 230L510 254L485 276L442 262Z" fill="#fe7941"/>
+ <path d="M479 237 Q532 195 616 219 Q649 224 646 248 Q641 275 607 313 Q562 363 559 390L532 387L564 292L584 263Q520 300 467 305Q420 307 429 266 Q437 243 457 227Z" fill="#ff7541"/>
+ <path fill="#f6592f" d="M430 273Q482 288 537 272L582 263Q523 312 465 305Q431 302 430 273ZM613 266Q586 291 564 348L535 380L563 289L590 259ZM554 386L533 379L516 395Q508 408 524 415L570 425Q625 437 632 427Q638 417 615 413L588 403L560 377Z"/>
+ <path fill="#fd9c72" d="M519 404L564 417L632 424Q635 434 598 432L531 418Q513 414 519 404Z"/>
+ <path fill="#d34921" d="M527 143 Q512 141 487 159L431 197L470 254L452 262L386 202Q380 188 397 178L475 134Q512 116 527 143Z"/>
+ <path fill="#ff8a50" d="M529 139 Q543 164 511 178L429 195L452 233L467 242L484 246Q492 251 486 254L475 255L484 264Q484 276 470 275L446 259L414 232Q371 197 401 178L474 142Q516 114 529 139Z"/>
+ <path fill="#ffc297" d="M391 200Q394 181 414 174L471 141L492 136L416 182Z"/>
+ <path fill="#d03c20" d="M522 190L479 215L513 177Z"/>
+ </g>
+ <g id="joint"><circle r="7" stroke="#142932" stroke-width="2.5" fill="#fbfcf4"/><circle r="2" fill="#182d37"/></g>
+</defs>
+<path fill="#102531" d="M0 0h920v540H0z"/><path d="M0 0h920v540H0z" fill="url(#grid)"/>
+<g opacity=".55" fill="url(#tail)"><path d="M68 104L553 99v6H68ZM0 211L421 198v10H0ZM47 321L415 315v8H47ZM0 266L493 251v17H0ZM252 385L547 381v3H252Z"/></g>
+<path d="M0 441h920M0 449h920" stroke="#7192a1" opacity=".5"/><path d="M0 451h920" stroke="#8fa9b3" stroke-width="7" stroke-dasharray="1 22" opacity=".6"/>
+<g opacity=".09"><use href="#runner" x="-161"/></g><g opacity=".2"><use href="#runner" x="-83"/></g>
+<use href="#runner"/>
+<g stroke="#fffcdf" stroke-width="3" stroke-linejoin="round" opacity=".92">
+ <path d="M572 93L512 149L472 267L619 244L546 388L611 417M512 149L405 194L456 248"/>
+ <path stroke-dasharray="6 4" opacity=".72" d="M512 149L614 224L673 141M472 267L378 329L254 282L216 337"/>
+</g>
+<g><use href="#joint" x="572" y="93"/><use href="#joint" x="512" y="149"/><use href="#joint" x="472" y="267"/><use href="#joint" x="619" y="244"/><use href="#joint" x="546" y="388"/><use href="#joint" x="611" y="417"/><use href="#joint" x="405" y="194"/><use href="#joint" x="456" y="248"/><use href="#joint" x="378" y="329"/><use href="#joint" x="254" y="282"/><use href="#joint" x="614" y="224"/><use href="#joint" x="673" y="141"/><use href="#joint" x="216" y="337"/></g>
+<g stroke="#ffdd8e" stroke-width="2"><path d="M472 266V86M616 244H818" stroke-dasharray="3 6"/><path d="M472 184A83 83 0 0 1 499 188M567 252A53 53 0 0 0 595 291" stroke-width="4"/><path d="M594 291L665 311H757"/></g>
+<g fill="#fff1d2" font-family="monospace" font-size="24" font-weight="bold"><text x="426" y="174">19°</text><text x="716" y="302">54°</text></g>
+</svg>

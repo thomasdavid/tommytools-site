@@ -551,3 +551,175 @@ test('registered landings estimate track slope with a labelled level fallback an
   assert.equal(edited.shins[0].angle,edited.rows[0].shinDeg);
   assert.equal(edited.rows[1].shinDeg,null);
 });
+import {shinBars} from '../projects/sprint-gait-analysis/draw.mjs';
+
+test('time bars keep the true angle, direction and touchdown despite missing contacts or a different trim',()=>{
+  const samples=[{t:2,value:40},{t:2.2,value:null},{t:2.45,value:90},{t:2.7,value:113},{t:3,value:76}];
+  for(const dir of [1,-1]){
+    for(const [from,to] of [[2,3],[1,8]]){
+      const bars=shinBars(samples,from,to,dir);
+      assert.deepEqual(bars.map(b=>b.index),[0,2,3,4]);
+      for(const b of bars){
+        const {t,value}=samples[b.index];
+        near(b.pos*(to-from)+from,t);
+        near(Math.atan2(-Math.sin(b.rotation),dir*Math.cos(b.rotation))*180/Math.PI,value);
+        assert(b.span>0&&b.edge>=0);
+      }
+    }
+  }
+  assert.deepEqual(shinBars(samples,2,2,1),[]);
+  assert.deepEqual(shinBars(samples,2.1,2.3,1),[]);
+});
+
+test('one centimetre at 186 cm changes only spatial quantities and their derivatives for fixed contacts',()=>{
+  const run=prepare(flying(),{...options,height:186,ref:null});
+  const first=calculate(run);
+  near(first.checks.scaleChangePerCmPct,100/186);
+  near(first.checks.scaleHeightPx,200);
+  near(first.checks.poseHeightP10Px,200);near(first.checks.poseHeightP90Px,200);
+  assert.equal(first.checks.switchToPoseScalePct,null);
+  run.height=187;
+  const second=calculate(run);
+  for(const key of ['stepM','strideM','intervalDistanceM','speedMps','hipSpeedMps','peakHalfSecMps']){
+    near(second.data[key]/first.data[key],187/186);
+  }
+  for(const key of ['cadenceHz','contactMs','flightMs','intervalDurationS']){
+    near(second.data[key],first.data[key]);
+  }
+});
+
+test('a shared scale error is invisible to the foot and hip comparison even with perfectly stable poses',()=>{
+  const auto=calculate(prepare(flying(),{...options,ref:null}));
+  const marked=calculate(prepare(flying(),{...options,ref:210}));
+  near(marked.checks.switchToPoseScalePct,5);
+  near(marked.checks.hipStepDifferencePct,0);
+  near(auto.checks.hipStepDifferencePct,0);
+  near(auto.data.speedMps/marked.data.speedMps,1.05);
+  near(auto.data.stepM/marked.data.stepM,1.05);
+  near(auto.data.intervalDistanceM/marked.data.intervalDistanceM,1.05);
+  near(auto.data.peakHalfSecMps/marked.data.peakHalfSecMps,1.05);
+});
+
+test('scale checks omit unsupported comparisons for manual, incomplete or moving views',()=>{
+  const manual=prepare([],{...options,manual:true});
+  manual.contacts=[{t:.1,x:50,y:200},{t:.3,x:210,y:200}];
+  const check=calculate(manual).checks;
+  near(check.scaleHeightPx,200);
+  assert.equal(check.poseHeightP10Px,null);
+  assert.equal(check.poseHeightP90Px,null);
+  assert.equal(check.switchToPoseScalePct,null);
+  assert.equal(check.hipStepDifferencePct,null);
+  const pan=calculate(prepare(flying(),{...options,pan:true})).checks;
+  assert.equal(pan.scaleHeightPx,null);assert.equal(pan.scaleChangePerCmPct,null);
+  assert.equal(pan.hipStepDifferencePct,null);assert.equal(pan.switchToPoseScalePct,null);
+  const run=prepare(flying(),options);
+  run.contacts.splice(3,3);
+  assert.equal(calculate(run).checks.hipStepDifferencePct,null);
+});
+import {stepAtPoint} from '../projects/sprint-gait-analysis/draw.mjs';
+
+test('a tap on an inclined shin near a neighbouring landing follows that shin, with timeline fallback',()=>{
+  const points=[{t:.3,value:45},{t:.5,value:90}];
+  const bars=shinBars(points,0,1,1).map(bar=>({...bar,length:24}));
+  assert.equal(stepAtPoint(bars,100,46,-16,1),0);
+  assert.equal(stepAtPoint(bars,100,50,-16,0),1);
+  assert.equal(stepAtPoint(bars,100,30,-1,1),0);
+  assert.equal(stepAtPoint(bars,100,90,-28,1),1);
+  const left=shinBars(points,0,1,-1).map(bar=>({...bar,length:24}));
+  assert.equal(stepAtPoint(left,100,14,-16,1),0);
+  assert.equal(stepAtPoint([],100,14,-16,1),1);
+});
+
+import {playbackHint} from '../projects/sprint-gait-analysis/playback.mjs';
+import {gateComparison} from '../projects/sprint-gait-analysis/report.mjs';
+
+function slowCrouch(dir=1,kind='blocks'){
+  return Array.from({length:34},(_,i)=>{
+    const x=110+Math.max(0,i-8)*13;
+    if(i>26)return {t:i*.16,points:null};
+    const f=body(dir>0?x:350-x,i*.16,i<11?kind:'fly');
+    f.width=350;
+    return f;
+  });
+}
+test('a slowed crouching start is found before a portrait exit without assuming a rate',()=>{
+  for(const kind of ['blocks','three'])for(const dir of [1,-1]){
+    const f=slowCrouch(dir,kind);
+    const scan=suggestRun(f,{...scanOptions,duration:5.5,interval:.16});
+    assert.equal(scan.runs?.length,1);assert.equal(scan.kind,kind);
+    assert.equal(scan.slowStart,true);assert.equal(scan.dir,dir);
+    assert(scan.from<1.28&&scan.to>3.5&&scan.to<4.2);
+    assert(scan.preview>scan.from&&scan.preview<=1.28);
+    assert.equal(scan.factor,undefined);
+  }
+});
+test('a walk, crouch alone, missing hands, cut, crowd or pan cannot confirm a slow launch',()=>{
+  const clip=slowCrouch();
+  const missing=slowCrouch();
+  for(const f of missing)if(f.points)for(const j of [15,16])f.points[j].v=.05;
+  for(const [frames,scene] of [
+    [slowCrouch(1,'standing')],[clip.slice(0,12)],[missing],[clip,{cuts:[1.86]}],
+    [clip.map(f=>({...f,multiple:true}))],[clip,{pan:true}]
+  ])assert.equal(suggestRun(frames,{...scanOptions,scene}).from,undefined);
+});
+
+function editedFile(audioRate,videoRate=1,version=0,audioDuration=600){
+  const u32=x=>{const b=Buffer.alloc(4);b.writeUInt32BE(x);return b};
+  const box=(name,...data)=>{
+    const b=Buffer.concat(data);
+    return Buffer.concat([u32(b.length+8),Buffer.from(name),b]);
+  };
+  const time=x=>version?Buffer.concat([u32(0),u32(x)]):u32(x);
+  const track=(name,rate,duration)=>box('trak',
+    box('edts',box('elst',u32(version<<24),u32(1),time(duration),time(0),u32(rate*65536))),
+    box('mdia',box('hdlr',u32(0),u32(0),Buffer.from(name))));
+  return new Blob([box('ftyp',Buffer.from('qt  ')),box('mdat',Buffer.alloc(32)),
+    box('moov',track('vide',videoRate,600),track('soun',audioRate,audioDuration))]);
+}
+test('a single matching audio edit is a hint, independent of file fps or decoder',async()=>{
+  for(const v of [0,1])for(const rate of [2,4,8]){
+    assert.equal(await playbackHint(editedFile(1/rate,1,v)),rate);
+  }
+  for(const file of [editedFile(1),editedFile(0),editedFile(.25,.25),editedFile(.25,1,1,300),
+    new Blob([Buffer.from('000000006d6f6f76','hex')]),editedFile(.25).slice(0,110)])
+    assert.equal(await playbackHint(file),undefined);
+});
+
+test('visible descent before a stable forefoot plant is excluded at high frame rates',()=>{
+  const frames=flying(120,4);
+  for(const f of frames){
+    const t=f.t/4;
+    if(t>=.175&&t<.2)f.points[32]=f.points[30]={x:335,y:192+240*(t-.175),v:1};
+  }
+  const contacts=findContacts(inspect(frames,200),4);
+  assert.equal(contacts.length,8);
+  assert(contacts[1].t/4>=.2-1/120&&contacts[1].t/4<=.2);
+});
+
+test('compare identical gate and video windows, including reversal and slow playback',()=>{
+  for(const [dir,factor] of [[1,1],[-1,4]]){
+    const run=prepare(flying(120,factor,dir),{...options,fps:120/factor,factor,to:1.6*factor,height:210});
+    const old=calculate(run).data;
+    const {metrics:m}=gateComparison(run,{metres:8,seconds:1,entry:.25*factor,exit:1.25*factor,trial:1/1.05});
+    near(m.gateVideoTravelPx,800);near(m.gateVideoTimeS,1);near(m.gateTimeDeltaMs,0);
+    near(m.gateVideoDistanceM,8.4);near(m.gateDistanceDeltaPct,5);
+    near(m.gateSpeedMps,8);near(m.gateVideoSpeedMps,8.4);near(m.gateSpeedDeltaPct,5);
+    near(m.gateScaleMultiplier,1/1.05);near(m.trialDistanceM,8);near(m.trialSpeedDeltaPct,0);
+    assert.deepEqual(calculate(run).data,old);
+  }
+});
+test('gate checks refuse hidden endpoints, unsafe scales and implausible timing for calibration',()=>{
+  const run=prepare(flying(),options),pair={metres:8,seconds:1,entry:.25,exit:1.25,trial:1.05};
+  for(const fields of [{entry:.251},{exit:.2},{seconds:0},{metres:NaN}])
+    assert.equal(gateComparison(run,{...pair,...fields}).metrics,undefined);
+  for(const fields of [{changing:true},{manual:true},{usable:false}])
+    assert.equal(gateComparison({...run,...fields},pair).metrics,undefined);
+  for(const fields of [{approximateTimestamps:true},{repeated:true},{perspective:true}]){
+    const {metrics,warning}=gateComparison({...run,...fields},pair);
+    assert(warning);assert.equal(metrics.gateScaleMultiplier,null);assert.equal(metrics.trialSpeedMps,undefined);
+  }
+  const {metrics,warning}=gateComparison(run,{...pair,seconds:1.1});
+  assert(warning);near(metrics.gateTimeDeltaMs,-100);
+  near(metrics.gateDistanceDeltaPct,0);near(metrics.gateSpeedDeltaPct,10);
+  assert.equal(metrics.gateScaleMultiplier,null);
+});

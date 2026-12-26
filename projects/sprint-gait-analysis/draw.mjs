@@ -1,4 +1,4 @@
-import {poseAngles,clamp,shinAngle} from './analysis.mjs?v=8';
+import {poseAngles,clamp,shinAngle,nearest} from './analysis.mjs?v=8';
 
 export function pointOnVideo(canvas,event) {
   const box=canvas.getBoundingClientRect();
@@ -137,17 +137,89 @@ export function drawShinStep(button,angle,dir,step){
     add('path',{d:'M40 40V4',class:'perpendicular'});
     add('path',{d:'M'+(40+dir*13)+' 40 A13 13 0 0 '+(dir>0?0:1)+' '+(40+13*vector.x)+' '+(40+13*vector.y),class:'sweep'});
     add('line',{x1:40,y1:40,x2:x,y2:y});
-    add('circle',{cx:40,cy:40,r:2.6});
-    add('circle',{cx:x,cy:y,r:2.6});
+    add('circle',{cx:40,cy:40,r:3});
   }
   button.append(value,svg,name);
 }
 
+// Position by file time, rotate in screen pixels. Stretching the main SVG
+// along the time axis would otherwise change the apparent shin angle.
+export function shinBars(samples,from,to,dir){
+  if(!(to>from))return [];
+  const bars=[];
+  for(const [index,{t,value}] of samples.entries()){
+    const vector=shinVector(value,dir);
+    if(!vector||!Number.isFinite(t)||t<from||t>to)continue;
+    const pos=(t-from)/(to-from);
+    bars.push({index,pos,rotation:Math.atan2(vector.y,vector.x),dx:vector.x});
+  }
+  // Allow for neighbours that lean towards each other. Shorten at a
+  // trim boundary instead of shifting the base away from touchdown.
+  let span=1;
+  for(let i=1;i<bars.length;i++){
+    const a=bars[i-1],b=bars[i];
+    const reach=Math.max(a.dx,0)+Math.max(-b.dx,0);
+    span=Math.min(span,.8*(b.pos-a.pos)/Math.max(reach,.45));
+  }
+  return bars.map(({index,pos,rotation,dx})=>({
+    index,pos,rotation,span,edge:(dx>0?1-pos:pos)/Math.max(.001,Math.abs(dx))
+  }));
+}
+
+// One target for the whole trace. In a crowded timeline a bar's tip
+// can be closer in time to its neighbour than to its own touchdown.
+export function stepAtPoint(bars,width,x,y,fallback){
+  let index=fallback,best=9;
+  for(const {pos,rotation,length,index:i} of bars){
+    const dx=x-pos*width,c=Math.cos(rotation),s=Math.sin(rotation);
+    const along=clamp(dx*c+y*s,0,length);
+    const distance=Math.hypot(dx-along*c,y-along*s);
+    if(distance<best){best=distance;index=i}
+  }
+  return index;
+}
+
+function drawShinBars(target,{samples,from,to,dir,onStep}){
+  target.setAttribute('role','slider');
+  target.tabIndex=0;
+  target.setAttribute('aria-label','Shin angle at touchdown. Running '+(dir>0?'right.':'left.')+' Choose a step.');
+  target.setAttribute('aria-valuemin','1');
+  target.setAttribute('aria-valuemax',samples.length);
+  const bars=shinBars(samples,from,to,dir);
+  for(const bar of bars){
+    const {index,pos,rotation,span,edge}=bar;
+    const el=document.createElement('div');
+    el.className='shinBar';
+    el.dataset.step=index;
+    el.style.left=pos*100+'%';
+    el.style.width='min(44px, max(12px, '+span*100+'%), calc('+edge*100+'% + 8px))';
+    el.style.transform='translateY(-50%) rotate('+rotation+'rad)';
+    el.title='Step '+(index+1)+' · '+Math.round(samples[index].value)+'° at touchdown';
+    target.append(el);
+    bar.el=el;
+  }
+  target.onclick=e=>{
+    const rect=target.getBoundingClientRect();
+    const x=e.clientX-rect.left,y=e.clientY-rect.top-53;
+    const t=from+clamp(x/rect.width,0,1)*(to-from);
+    for(const bar of bars)bar.length=bar.el.offsetWidth;
+    onStep(stepAtPoint(bars,rect.width,x,y,samples.indexOf(nearest(samples,t))));
+  };
+  target.onkeydown=e=>{
+    const i=+target.getAttribute('aria-valuenow')-1;
+    const key={ArrowLeft:i-1,ArrowDown:i-1,ArrowRight:i+1,ArrowUp:i+1,Home:0,End:samples.length-1,Enter:i};
+    if(!Number.isInteger(key[e.key]))return;
+    e.preventDefault();onStep(clamp(key[e.key],0,samples.length-1));
+  };
+}
+
 // Each trace covers exactly the analysed range in file time, including
 // untracked sections. Use vector strokes and HTML labels at phone widths.
-export function plot(target,{samples,from,to,factor,contacts,continuous,peak,unit,name,onSeek}){
-  target.replaceChildren();target.onclick=null;
-  target.removeAttribute('role');target.removeAttribute('aria-label');
+export function plot(target,{samples,from,to,factor,contacts,continuous,peak,unit,name,onSeek,shinDir,onStep}){
+  target.replaceChildren();target.onclick=target.onkeydown=null;
+  for(const attr of ['role','aria-label','tabindex','aria-valuemin','aria-valuemax','aria-valuenow','aria-valuetext']){
+    target.removeAttribute(attr);
+  }
   const valid=samples.filter(p=>Number.isFinite(p.value));
   if(!valid.length){
     target.textContent='Unavailable';
@@ -164,6 +236,11 @@ export function plot(target,{samples,from,to,factor,contacts,continuous,peak,uni
   if(peak)parts.push('<rect x="'+x(peak.from)+'" width="'+(x(peak.to)-x(peak.from))+'" height="60" class="peak"/>');
   for(const c of contacts)parts.push('<path d="M'+x(c.t)+' 0v60" class="grid"/>');
   parts.push('<path d="M0 '+y(0)+'H1000" class="base"/>');
+  if(shinDir){
+    target.innerHTML=parts.join('')+'</svg>';
+    drawShinBars(target,{samples,from,to,dir:shinDir,onStep});
+    return;
+  }
   let d='',prev;
   for(const point of samples){
     if(!Number.isFinite(point.value)){prev=null;continue}

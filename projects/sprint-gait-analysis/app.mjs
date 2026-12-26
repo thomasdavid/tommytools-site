@@ -1,9 +1,9 @@
-import {clamp,nearest,poseAngles} from './analysis.mjs?v=8';
-import {frameLimit,readClip,scanVideo,analyseClip,contactSheet,seek,createPose,waitVideo} from './video.mjs?v=5';
+import {clamp,nearest,poseAngles} from './analysis.mjs?v=9';
+import {frameLimit,readClip,scanVideo,analyseClip,contactSheet,seek,createPose,waitVideo} from './video.mjs?v=9';
 import {cameras} from './camera.mjs';
 import {cameraSettings,cameraLabel,phoneMotion,motionSummary,levelLabel,bodyGuide,rangeLabel,measureLane} from './capture.mjs';
-import {prepare,calculate,types,measuredAngle} from './report.mjs?v=8';
-import {pointOnVideo,paint,plot,drawShinStep} from './draw.mjs?v=8';
+import {prepare,calculate,types,measuredAngle,gateComparison} from './report.mjs?v=9';
+import {pointOnVideo,paint,plot,drawShinStep} from './draw.mjs?v=9';
 import {kph} from './review.mjs?v=7';
 import {mechanicsFields} from './mechanics.mjs?v=7';
 import {prepareView,showForm,markPhase} from './form-view.mjs?v=7';
@@ -64,6 +64,8 @@ function mode(state){
   document.body.classList.toggle('review',has);
   document.body.classList.toggle('analysed',done);
   show('intro',!has);show('traces',done);
+  show('gates',done);
+  if(!done){$('gates').open=false;resetGates()}
   if(!done)$('screen').style.removeProperty('--fit');
   $('seek').min=done?run.from:0;
   $('seek').max=done?run.to:clip?.duration||1;
@@ -87,6 +89,7 @@ function clear(){
   show('devicePanel',false);show('rangeStatus',false);
   $('mode').value='auto';$('factor').value='1';$('known').value='';
   $('more').open=false;$('bones').checked=true;$('playback').value='1';video.playbackRate=1;
+  $('scaleCheck').open=false;
   $('ticks').replaceChildren();say('readout','');say('badge','');say('feedback','');
   $('analysisReport').open=false;
   note('');mode('home');
@@ -198,6 +201,7 @@ $('seek').onkeydown=e=>{
 $('playback').onchange=()=>video.playbackRate=num('playback');
 $('bones').onchange=()=>refresh();
 window.addEventListener('keydown',e=>{
+  if(e.defaultPrevented)return;
   if(e.key==='Escape')stopAction();
   if(!clip||pending||document.querySelector('dialog[open]')||e.target.closest('input,select,button,summary,textarea,.scroll'))return;
   if([' ','ArrowLeft','ArrowRight'].includes(e.key)){
@@ -258,6 +262,7 @@ function setScanning(active){
   show('autoProgress',active);
   for(const id of ['scan','manual','choose'])$(id).disabled=active;
   $('more').inert=active;
+  $('slowTiming').inert=active;
   if(active){
     for(const id of ['windowTools','confirmWindow','runPick','scanBand'])show(id,false);
   }
@@ -267,6 +272,7 @@ function setWindow(a,b){
   $('to').value=Math.min(b,a+frameLimit/clip.fps).toFixed(3);
 }
 const rangeText=(a,b)=>fmt(a)+' – '+fmt(b)+' s';
+const runName=kind=>kind==='blocks'?'Block start':types[kind]+(kind==='fly'?' sprint':' start');
 function selectRun(index){
   const found=clip.runs[index];
   stopAction();
@@ -297,13 +303,21 @@ async function findRun(job=new AbortController(),prepared=null){
   say('autoTitle','Looking for movement…');say('scanAction','Skip');
   say('autoNote','Sampling the recording on this device');
   $('autoProgress').removeAttribute('value');
-  const timer=setTimeout(()=>{if(finder===job){job.abort();finishScan(null,'Scan timed out.')}},30000);
+  // Seeking paired frames in the native player can take longer on phones.
+  // Allow one extension only for a scan making progress past halfway.
+  let latest=0,lastProgress=0;
+  const timeout=()=>{if(finder===job){job.abort();finishScan(null,'Scan timed out.')}};
+  let timer=setTimeout(()=>{
+    if(latest>.5&&performance.now()-lastProgress<4000)timer=setTimeout(timeout,20000);
+    else timeout();
+  },30000);
   try{
     const found=await scanVideo(clip,video,(f,label)=>{
       if(job!==finder)return;
+      latest=f;lastProgress=performance.now();
       $('autoProgress').value=f;
       if($('autoTitle').textContent!==label)say('autoTitle',label);
-    },job.signal,prepared,num('factor'));
+    },job.signal,prepared,num('factor')||1);
     if(job===finder)finishScan(found);
   }catch{
     if(job===finder)finishScan(null,'Preview unavailable.');
@@ -315,6 +329,23 @@ on('scanAction',()=>{
   if(!clip.runs?.length){findRun();return}
   $('more').open=true;$('from').focus();
 });
+const speedName=factor=>$('factor').querySelector('option[value="'+factor+'"]').textContent;
+function setupTiming(found){
+  const hint=clip.playbackHint,slow=!!(found?.slowStart||hint);
+  const container=$(slow?'slowTiming':'timingFields');
+  if($('rateField').parentElement!==container)container.append($('rateField'));
+  show('slowTiming',slow);
+  if(!clip.rateChosen)$('factor').value=slow?(hint&&found?.slowStart?hint:''):'1';
+  if(slow){
+    say('rateNote',hint?'Possible slow motion. The audio edit suggests '+speedName(hint)+'. Check the file speed before timing.':
+      'Possible slow motion. The start looks slowed, but the file doesn’t say by how much. Choose the playback speed used when saving it.');
+    $('factor').setAttribute('aria-describedby','rateNote');
+  }else $('factor').removeAttribute('aria-describedby');
+  const rate=num('factor');
+  say('scan',rate>1?'Analyse at '+speedName(rate):'Analyse run');
+  $('scan').disabled=!!(finder||clip.needsTrim||!rate);
+  $('manual').disabled=!!finder||!rate;
+}
 function updateSetup(){
   show('clearScale',!!reference);show('clearTarget',pins.length>0);
   show('scanAction',!pins.length);
@@ -325,7 +356,7 @@ function updateSetup(){
   const found=clip.finding,choices=clip.runs?.length||0;
   const camera=clip.broadcast?'broadcast':found?.camera;
   const tag=clip.edited?'Selected section':clip.needsTrim?'Choose a section':
-    found?.multiple?'Multiple athletes':found?.kind?types[found.kind]+(found.kind==='fly'?' sprint':' start'):'Possible sprint';
+    found?.multiple?'Multiple athletes':found?.kind?runName(found.kind):'Possible sprint';
   say('autoTitle',tag);
   const parts=[clip.needsTrim?clip.reason+' Adjust the times or confirm the section below.':null,
     found?.tentative?'Check the preview and playback speed':null,
@@ -343,7 +374,7 @@ function updateSetup(){
   show('confirmWindow',!!clip.needsTrim&&valid);
   say('confirmWindow',full?'Use full clip':'Use '+rangeText(a,b));
   show('expandWindow',!full&&!pins.length&&clip.duration*fps<=frameLimit);
-  $('scan').disabled=!!(finder||clip.needsTrim);
+  setupTiming(found);
   show('scanBand',valid&&!full);
   $('scanBand').style.left=100*a/clip.duration+'%';
   $('scanBand').style.width=100*Math.max(0,b-a)/clip.duration+'%';
@@ -359,7 +390,11 @@ on('confirmWindow',changeWindow);
 on('expandWindow',()=>{setWindow(0,clip.duration);changeWindow()});
 on('setIn',()=>{$('from').value=video.currentTime.toFixed(3);changeWindow()});
 on('setOut',()=>{$('to').value=video.currentTime.toFixed(3);changeWindow()});
-$('factor').onchange=()=>{if(!clip.edited&&!pins.length)findRun()};
+$('factor').onchange=()=>{
+  clip.rateChosen=true;
+  if(!clip.finding?.slowStart&&!clip.edited&&!pins.length&&(!clip.playbackHint||!clip.finding?.kind))findRun();
+  else updateSetup();
+};
 $('fps').onchange=()=>{if(!finder)updateSetup()};
 on('clearScale',()=>{reference=null;updateSetup()});
 on('clearTarget',()=>{pins=[];updateSetup();refresh()});
@@ -400,7 +435,7 @@ on('choose',()=>twoPoints('Tap the centre of your athlete’s hips.','Tap the tr
 }));
 
 async function analyse(manual){
-  if(!clip||pending||finder||(!manual&&clip.needsTrim)||!$('height').reportValidity())return;
+  if(!clip||pending||finder||!num('factor')||(!manual&&clip.needsTrim)||!$('height').reportValidity())return;
   stopAction();
   // Keep the source timestamps when the suggested window is unchanged.
   // Rounding an edit boundary to milliseconds can include a frame after a cut.
@@ -434,7 +469,7 @@ async function analyse(manual){
       approximateTimestamps:!!(clip.unknown||(!manual&&clip.fallback))});
     if(!manual&&!analysis.info.samples.length)throw Error('No clear pose found. Check the trim, reselect the runner or mark steps manually.');
     run=analysis;run.markedSlope=clip.markedSlope;history=[];selected=null;pending=null;
-    $('angleCurve').value=run.start.kind==='fly'?'shinDeg':'trunkDeg';
+    $('angleCurve').value=run.start.kind==='fly'?'trunkDeg':'shinDeg';
     mode('result');tab(manual||!run.contacts.length?'steps':run.start.kind==='fly'?'form':'overview');render();
     const complete=result.phases.findIndex((p,i)=>p.touch&&p.support&&p.toe&&p.front&&result.rows[i].strideM!=null);
     const formIndex=complete>=0?complete:result.forms.findIndex((f,i)=>f?.support&&result.rows[i].strideM!=null);
@@ -473,6 +508,63 @@ function list(id,rows){
   }
   if(grid!==$(id))$(id).replaceChildren(grid);
 }
+function resetGates(){
+  for(const key of ['gateSpacing','gateSeconds','multiplier'])$(key).value='';
+  for(const key of ['seeEntry','seeExit','gateResults'])show(key,false);
+  say('gateNote','');
+}
+function showGates(){
+  const marks=run.gateMarks??{};
+  const valid=id=>$(id).validity.valid&&num(id)>0?num(id):null;
+  const values={...marks,metres:valid('gateSpacing'),seconds:valid('gateSeconds'),trial:valid('multiplier')};
+  const {metrics:m,error,warning}=gateComparison(run,values);
+  const available=!!(run.usable&&run.info.moves&&!run.manual);
+  const started=marks.entry!=null||marks.exit!=null||$('gateSpacing').value||$('gateSeconds').value;
+  for(const id of ['markEntry','markExit','gateSpacing','gateSeconds'])$(id).disabled=!available;
+  show('clearGates',!!started);
+  show('gateResults',!!m);
+  say('gateNote',!available||started?error||warning||'':'');
+  run.gateMetrics=m;
+  if(!m)return;
+  const signed=(n,d=1,unit='%')=>(n>0?'+':'')+fmt(n,d,unit);
+  const speed=v=>fmt(speedNumber(v),2);
+  const rows=[
+    ['Distance (m)',fmt(m.gateSpacingM),fmt(m.gateVideoDistanceM),signed(m.gateDistanceDeltaPct)],
+    ['Time (s)',fmt(m.gateTimeS,3),fmt(m.gateVideoTimeS,3),signed(m.gateTimeDeltaMs,0,' ms')],
+    ['Mean ('+speedLabel()+')',speed(m.gateSpeedMps),speed(m.gateVideoSpeedMps),signed(m.gateSpeedDeltaPct)]
+  ];
+  $('gateRows').replaceChildren(...rows.map(values=>{
+    const row=document.createElement('tr');
+    values.forEach((v,i)=>{
+      const cell=document.createElement(i?'td':'th');
+      if(!i)cell.scope='row';
+      cell.textContent=v;row.append(cell);
+    });
+    return row;
+  }));
+  say('gateScale',warning?'Scale correction withheld.':'Distance multiplier for this run is '+
+    fmt(m.gateScaleMultiplier,4)+'×. Check it on a separate run with the same camera setup.');
+  show('gateTrial',!warning);
+  say('trialResult',m.trialMultiplier?'Adjusted distance '+fmt(m.trialDistanceM,2,' m')+
+    ' ('+signed(m.trialDistanceDeltaPct)+') · Mean speed '+speed(m.trialSpeedMps)+' '+speedLabel()+
+    ' ('+signed(m.trialSpeedDeltaPct)+')':'');
+}
+for(const name of ['Entry','Exit']){
+  const key=name.toLowerCase(),button='see'+name;
+  on('mark'+name,()=>{
+    video.pause();stopAction();
+    const f=atFrame(video.currentTime);
+    if(!f||!run.info.samples.some(p=>p.t===f.t)){
+      say('gateNote','Move to a frame with a visible hip track. The marks are unchanged.');return;
+    }
+    run.gateMarks={...run.gateMarks,[key]:f.t};
+    show(button);say(button,fmt(f.t,3,' s'));$(button).setAttribute('aria-label','View '+key+' at '+fmt(f.t,3,' s'));
+    setTime(f.t+.05/run.fileHz);showGates();
+  });
+  on(button,()=>{setTime(run.gateMarks[key]+.05/run.fileHz);goViewer()});
+}
+for(const id of ['gateSpacing','gateSeconds','multiplier'])$(id).oninput=showGates;
+on('clearGates',()=>{run.gateMarks={};resetGates();showGates();$('markEntry').focus()});
 function formatWarnings(){
   const {avg,rows}=result;
   const warnings=[...run.issues];
@@ -480,18 +572,51 @@ function formatWarnings(){
   if(!run.manual&&clip.fallback)warnings.push('Browser seek mode. File frame times are approximate.');
   if(!rows.length)warnings.push('Open Steps to mark a touchdown.');
   if(rows.length===1)warnings.push('Mark a second landing in Steps to measure the interval.');
-  if(avg.n>=1&&avg.duration*run.hz<40)warnings.push('Short run. A one-frame timing change is about '+Math.round(100/(avg.duration*run.hz))+'% of the measured interval.');
+  if(avg.n===1)warnings.push('Only one step interval. Speed and distance are rough estimates.');
+  if(avg.n>=1&&avg.duration*run.hz<40)warnings.push('A one-frame timing change is about '+Math.round(100/(avg.duration*run.hz))+'% of the measured interval.');
   if(avg.n<rows.length-1&&run.usable)warnings.push('Check the highlighted intervals. Implausible steps were excluded.');
   if(avg.speed&&avg.hipSpeed&&Math.abs(avg.hipSpeed-avg.speed)>.14*avg.speed)warnings.push('Shoe and hip speeds disagree by over 14%. Check step positions.');
   if(run.start.t!=null&&result.after.length!==run.contacts.length)warnings.push('Marks before first movement are hidden. Change the start or choose Flying to review them.');
   note(warnings.join(' '));
 }
+function showScaleCheck(){
+  const {checks:c,avg}=result;
+  if(!run.usable){
+    say('scaleTitle','Speed and distance unavailable');
+    say('scaleSource',run.changing?'Camera movement or perspective prevents a stable distance scale.':
+      !run.info.px?'Mark standing height in Edit setup to establish the distance scale.':
+      'Tracking or the estimated height is too inconsistent for a distance scale. Check the trim and athlete selection.');
+    say('scaleComparison','');
+    say('scaleLimit','Step timing can still be reviewed from the landing frames.');
+    return;
+  }
+  say('scaleTitle','Scale check · '+(run.ref?'Marked standing height':'Estimated from pose'));
+  let source=+run.height.toFixed(1)+' cm corresponds to '+fmt(c.scaleHeightPx,0,' px')+'. ';
+  if(c.switchToPoseScalePct!=null){
+    source+='Using the pose estimate instead would shift speed and distance by '+
+      (c.switchToPoseScalePct>0?'+':'')+fmt(c.switchToPoseScalePct,1,'%')+' for the same frames.';
+  }else if(c.poseHeightP10Px!=null){
+    source+='Across '+c.poseHeightFrames+' frames, the middle 80% of height estimates span '+
+      fmt(c.poseHeightP10Px,0)+'–'+fmt(c.poseHeightP90Px,0,' px')+'.';
+  }
+  say('scaleSource',source);
+  const comparison=c.hipStepDifferencePct==null?'':('Foot and hip speeds differ by '+
+    fmt(c.hipStepDifferencePct,1,'%')+' over '+(avg.n===1?'one interval':avg.n+' intervals')+'. Both use the same scale. ');
+  const timing=run.repeated||run.approximateTimestamps?'Check for repeated frames and the correct recording speed. ':
+    run.perspective?'The runner changes size across the frame. ':'';
+  say('scaleComparison',comparison+timing+'Changing the entered height by 1 cm shifts speed and distance by '+
+    fmt(c.scaleChangePerCmPct,2,'%')+' for the same frames.');
+  say('scaleLimit','These checks show consistency. Absolute accuracy is unverified. '+
+    (run.ref?'Check that the standing reference is at the same distance from the camera as the run.':
+    'For a better scale, use Edit setup to mark standing height on the running path.'));
+}
 function render(){
   result=calculate(run,num('known')||null);
   const {data,avg,rows,launch,split,path,after}=result;
   const kind=run.start.kind,fly=kind==='fly';
-  say('resultTitle',types[kind]+(fly?' sprint':' start'));
-  say('resultMeta',+run.height.toFixed(1)+' cm · '+(run.manual?'Manual':+run.hz.toFixed(1)+' fps')+' · '+cameras[run.camera]);
+  say('resultTitle',runName(kind));
+  const timing=run.factor>1?+run.fileHz.toFixed(1)+' fps file · '+speedName(run.factor):+run.hz.toFixed(1)+' fps';
+  say('resultMeta',+run.height.toFixed(1)+' cm · '+(run.manual?'Manual · ':'')+timing+' · '+cameras[run.camera]);
   list('numbers',[
     ['Landings',rows.length],
     ['Step rate',fmt(avg.cadence,2,' Hz')],
@@ -510,7 +635,8 @@ function render(){
   if(peak)say('goPeak','View fastest section · '+rangeText(peak.from,peak.to));
   say('peakNote',!run.usable?'Distance and speed unavailable. Check the camera and height reference.':
     !peak?'Top speed needs 0.5 s of continuous hip tracking, stable scale and reliable timestamps.':
-    'Fastest half-second of hip movement. '+(reference?'Scaled from standing height.':'Scaled from body proportions.'));
+    'Fastest half-second of hip movement.');
+  showScaleCheck();showGates();
   $('formStep').replaceChildren(...rows.map((r,i)=>new Option('Step '+(i+1),i)));
   show('formStep',!!rows.length);
   prepareView(result,run);
@@ -535,8 +661,7 @@ function render(){
   const q=[run.manual?'Manual touchdown timing':fmt(run.coverage*100,0,'%')+' pose coverage between first and last detection',fmt(1000/run.hz,1,' ms')+' per file frame at capture speed'];
   if(clip.capture)q.push(...[cameraLabel(clip.capture.settings),levelLabel(run.motion),rangeLabel(clip.capture.range)].filter(Boolean));
   if(run.usable){
-    q.push(fmt(run.info.px,0,' px')+' per athlete height',fmt(100/run.height,2,'%')+' speed change per cm entered');
-    if(!reference)q.push('Automatic height uses body proportions. Mark an upright reference to improve scale.');
+    q.push(fmt(run.info.px,0,' px')+' per athlete height'+(reference?' (marked)':' (estimated)'));
   }
   q.push('Experimental measurements. Check against timing gates or radar.');
   say('quality',q.join(' · '));
@@ -579,6 +704,7 @@ function showSpeeds(){
   say('columnUnit',speedLabel());
 }
 $('speedUnit').onchange=()=>{
+  showGates();
   showSpeeds();$('distances').lastChild.querySelector('dd').textContent=formatSpeed(result.avg.hipSpeed);
   drawPlot();table();refresh();
   showForm(result,run,Math.max(0,shownStep),openPhase,formatSpeed);
@@ -628,11 +754,20 @@ function formReading(i){
     'No clear frame with the planted foot under the hips.');
 }
 function highlight(index){
+  highlightShin(index);
   for(const [i,button] of Array.from($('contacts').children).entries()){
     button.setAttribute('aria-current',i===index?'true':'false');
     $('ledger').children[i]?.classList.toggle('current',i===index);
     $('ticks').children[i]?.classList.toggle('current',i===index);
   }
+}
+function highlightShin(index){
+  const plot=$('anglePlot');
+  if(plot.getAttribute('role')!=='slider')return;
+  const i=Math.max(0,index),angle=result.rows[i].shinDeg;
+  plot.setAttribute('aria-valuenow',i+1);
+  plot.setAttribute('aria-valuetext','Step '+(i+1)+', '+(angle==null?'angle unavailable':fmt(angle,0,' degrees')));
+  for(const bar of plot.querySelectorAll('.shinBar'))bar.classList.toggle('current',+bar.dataset.step===index);
 }
 function syncTimeline(t,mv){
   const {rows,after}=result;
@@ -670,7 +805,11 @@ function drawPlot(){
   const angle=$('angleCurve').value;
   plot($('lengthPlot'),{...base,samples:byStep(length==='stride'?'strideM':'lengthM'),
     unit:'m',name:length==='stride'?'Stride length':'Step length'});
-  plot($('anglePlot'),{...base,samples:byStep(angle),unit:'degrees',name:$('angleCurve').selectedOptions[0].text+(angleTimes[angle]?'':' at landing')});
+  const shin=angle==='shinDeg';
+  plot($('anglePlot'),{...base,samples:byStep(angle),unit:'degrees',
+    name:$('angleCurve').selectedOptions[0].text+(angleTimes[angle]?'':' at landing'),
+    shinDir:shin?result.shinDir:null,onStep:i=>{$('bones').checked=true;goContact(i)}});
+  highlightShin(shownStep);
   $('axis').replaceChildren();
   for(let i=0;i<=2;i++){
     const span=document.createElement('span');
@@ -678,7 +817,7 @@ function drawPlot(){
     $('axis').append(span);
   }
   const hint=$('chart').hidden?'Choose a landing to inspect its frame.':
-    'File time. Dots mark the measured frames.'+(!acc&&peak?' Shading marks the fastest 0.5 s.':'')+
+    (shin?'File time. Each shin bar starts at touchdown.':'File time. Dots mark the measured frames.')+(!acc&&peak?' Shading marks the fastest 0.5 s.':'')+
     (acc?' Acceleration is sensitive to small tracking errors.':'');
   say('profileText',hint);
 }
@@ -686,8 +825,8 @@ for(const id of ['curve','lengthCurve','angleCurve'])$(id).onchange=()=>{drawPlo
 $('known').onchange=()=>{if(!$('known').reportValidity())$('known').value='';render()};
 $('startKind').onchange=()=>{
   const kind=$('startKind').value;
-  if(run.start.kind==='fly'&&kind!=='fly'&&$('angleCurve').value==='shinDeg')$('angleCurve').value='trunkDeg';
-  if(run.start.kind!=='fly'&&kind==='fly'&&$('angleCurve').value==='trunkDeg')$('angleCurve').value='shinDeg';
+  if(run.start.kind==='fly'&&kind!=='fly')$('angleCurve').value='shinDeg';
+  if(kind==='fly'&&$('angleCurve').value==='shinDeg')$('angleCurve').value='trunkDeg';
   run.start={kind,t:kind==='fly'?null:run.start.t??run.detected.t,auto:false};
   render();
 };
@@ -714,12 +853,15 @@ function markContact(existing=null){
     const t=currentTime();if(!inTrim(t))return;
     if(run.start.t!=null&&t<=run.start.t){note('Choose a landing after first movement.');return}
     if(run.contacts.some(c=>c!==existing&&Math.abs(c.t-t)/run.factor<.08)){note('A landing is already marked near this time. Select its step to edit it.');return}
+    // Closing tap mode refreshes the old plot. Do that while the old
+    // contacts and rows still have matching indices.
+    stopAction();
     checkpoint();
     const c=existing??{};delete c.shin;delete c.trunk;Object.assign(c,p,{t,manual:true});
     if(c.off<=t)c.off=null;
     if(!existing)run.contacts.push(c);
     run.contacts.sort((a,b)=>a.t-b.t);selected=c;
-    stopAction();render();
+    render();
   });
 }
 function setGround(slope){
@@ -817,7 +959,8 @@ on('export',()=>{
   const cameraData={sourceWidth:clip.w,sourceHeight:clip.h,
     zoom:capture?.settings.zoom,rollDeg:run.motion?.roll,tiltDeg:run.motion?.tilt,
     phoneRotationP90DegS:run.motion?.spin,arLaneDistanceM:capture?.range?.distance,arCameraHeightM:capture?.range?.height};
-  const rows=[['metric','value'],...Object.entries(meta),...Object.entries(cameraData).filter(([,v])=>v!=null),[],[...keys,'fileTimeS','toeOffFileS','edited','shinEdited','trunkEdited']];
+  const timing={fileFps:run.fileHz,playbackFactor:run.factor};
+  const rows=[['metric','value'],...Object.entries(meta),...Object.entries(timing),...Object.entries(result.checks),...Object.entries(run.gateMetrics??{}),...Object.entries(cameraData).filter(([,v])=>v!=null),[],[...keys,'fileTimeS','toeOffFileS','edited','shinEdited','trunkEdited']];
   steps.forEach((s,i)=>rows.push([...keys.map(k=>s[k]),result.after[i].t,result.after[i].off,!!result.after[i].manual,!!result.after[i].shin,!!result.after[i].trunk]));
   rows.push([],['metres','seconds','source'],...splits.map(s=>[s.metres,s.seconds,s.source]),[],['fileTimeS','elapsedS','hipDistanceM','hipSpeedMps','accelerationMps2'],...result.path.map(p=>[p.t,p.time,p.x,p.speed,p.acc]));
   const csv=rows.map(row=>row.map(v=>round('',v)??'').join(',')).join('\r\n');

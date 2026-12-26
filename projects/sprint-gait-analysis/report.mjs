@@ -1,4 +1,4 @@
-import {inspect,findContacts,classifyStart,poseAngles,shinFromGround,groundReference,startMetrics,nearest,summarise,motion,forecasts,quantile} from './analysis.mjs?v=8';
+import {inspect,findContacts,classifyStart,poseAngles,shinFromGround,groundReference,startMetrics,nearest,summarise,motion,forecasts,quantile} from './analysis.mjs?v=9';
 import {reviewMetrics,kph} from './review.mjs?v=7';
 import {contactMechanics} from './mechanics.mjs?v=7';
 
@@ -82,9 +82,61 @@ export function measuredAngle(a,b,dir,kind,slope=0){
   return kind==='shin'?shinFromGround(a,b,dir,slope):Math.atan2(dx,dy)*180/Math.PI;
 }
 
+// These compare estimates within one recording. Neither the spread of
+// poses nor agreement between two height-scaled speeds measures accuracy.
+export function scaleChecks(run,avg){
+  const {info,ref,height,usable}=run;
+  const sizes=info.samples.map(f=>f.stature).filter(Number.isFinite);
+  const estimated=usable&&info.estimate>0;
+  return {
+    scaleHeightPx:usable?info.px:null,
+    poseHeightFrames:sizes.length,
+    poseHeightP10Px:estimated?quantile(sizes,.1):null,
+    poseHeightP90Px:estimated?quantile(sizes,.9):null,
+    scaleChangePerCmPct:usable&&height>0?100/height:null,
+    // At fixed pixels and times, auto / marked = marked height / pose height.
+    switchToPoseScalePct:ref&&estimated?100*(ref/info.estimate-1):null,
+    hipStepDifferencePct:usable&&avg.speed>0&&Number.isFinite(avg.hipSpeed)?
+      100*Math.abs(avg.hipSpeed/avg.speed-1):null
+  };
+}
+
+// Two independent observations of the same interval. Never use gate distance
+// to set the video scale, or gate time to set the video's playback factor.
+export function gateComparison(run,{entry,exit,metres,seconds,trial}){
+  if(!run.usable||run.changing||run.manual||!run.info.moves||!run.info.px)
+    return {error:'A stable side view and a continuous hip track are needed.'};
+  if(![entry,exit,metres,seconds].every(Number.isFinite)||metres<=0||seconds<=0)
+    return {error:'Enter the gate spacing and time, then mark both crossings.'};
+  if(exit<=entry)return {error:'Mark the exit after the entry.'};
+  const {samples,dir,px}=run.info;
+  const a=nearest(samples,entry),b=nearest(samples,exit);
+  if(a?.t!==entry||b?.t!==exit)return {error:'Choose two frames where the hips are visible.'};
+  const travel=(b.hip.x-a.hip.x)*dir;
+  if(!(travel>0))return {error:'Check the direction and the two crossing frames.'};
+  const time=(exit-entry)/run.factor;
+  const distance=travel*run.height/100/px;
+  const video=distance/time,gates=metres/seconds;
+  const warning=run.perspective?'Athlete size changes across the frame.':
+    run.approximateTimestamps||run.repeated?'The file has approximate timestamps or repeated frames.':
+    Math.abs(time-seconds)>2/run.hz?'The times differ by more than two frames. Check the crossings, beam trigger and file speed.':'';
+  return {warning,metrics:{
+    gateEntryFileS:entry,gateExitFileS:exit,gateSpacingM:metres,gateTimeS:seconds,gateSpeedMps:gates,
+    gateVideoTravelPx:travel,gateVideoDistanceM:distance,gateVideoTimeS:time,gateVideoSpeedMps:video,
+    gateDistanceDeltaPct:100*(distance/metres-1),gateTimeDeltaMs:1000*(time-seconds),
+    gateSpeedDeltaPct:100*(video/gates-1),
+    // Candidate scale correction for a separate, held-out rep only.
+    gateScaleMultiplier:warning?null:metres/distance,
+    ...(!warning&&Number.isFinite(trial)&&trial>0?{
+      trialMultiplier:trial,trialDistanceM:distance*trial,trialSpeedMps:video*trial,
+      trialDistanceDeltaPct:100*(distance*trial/metres-1),trialSpeedDeltaPct:100*(video*trial/gates-1)
+    }:{})
+  }};
+}
+
 export function calculate(run,known){
   const {info,start,factor,contacts,ref,coverage,height,precise,hz,usable,changing}=run;
-  const after=start.t==null?contacts:contacts.filter(c=>c.t>start.t);
+  const after=contacts.filter(c=>start.t==null||c.t>start.t);
   const measured=run.corrected?after.map(c=>translate(c,nearest(run.frames,c.t).shift,-1)):after;
   const ground=groundReference(run,measured);
   const launch=startMetrics(info,start,factor,ground.slope);
@@ -154,5 +206,6 @@ export function calculate(run,known){
       kneePassMs:form?.passMs??null,ankleOffsetPct:form?.anklePct??null,fullSupportFileS:support?.t??null,
       swingThighDeg:support?.thigh??null,supportSwingKneeDeg:support?.fold??null,swingHeelOffsetPct:support?.heel??null});
   });
-  return {data,rows,path,avg,split,launch,after,zero,phases,ground,shins,shinDir,...review};
+  return {data,rows,path,avg,split,launch,after,zero,phases,ground,shins,shinDir,
+    checks:scaleChecks(run,avg),...review};
 }

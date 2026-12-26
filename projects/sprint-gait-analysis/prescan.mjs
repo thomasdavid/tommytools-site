@@ -1,4 +1,4 @@
-import {inspect,quantile,startPosture,clamp} from './analysis.mjs?v=2';
+import {inspect,quantile,startPosture,clamp} from './analysis.mjs?v=9';
 
 // Visit the entire recording, even when it is longer than the tracking budget.
 // Count changed pixels on small thumbnails. No pose inference or full-size
@@ -118,6 +118,40 @@ function legPasses(group,px,pan,interval,factor){
   return found;
 }
 
+// A slowed, low start may never reach the normal speed threshold before
+// the athlete leaves a portrait shot. Require a still set, hands lifting
+// and sustained travel. These cues locate a launch, not its playback rate.
+function slowLaunch(group,px,interval){
+  const ground=f=>Math.max(...f.points.slice(29,33).filter(p=>p.v>.35).map(p=>p.y));
+  const planted=(f,floor)=>Number.isFinite(floor)&&f.hip.y-f.shoulder.y<.15*px&&
+    f.points.slice(15,17).some(p=>p.v>.4&&p.y>floor-.12*px);
+  for(let i=2;i<group.length-4;i++){
+    const set=group[i],before=group.slice(i-2,i+1);
+    if(!before.every(f=>planted(f,ground(f)))||set.t-before[0].t>Math.max(.7,interval*2.6))continue;
+    const xs=before.map(f=>f.hip.x);
+    if(Math.max(...xs)-Math.min(...xs)>.055*px)continue;
+    const next=group.slice(i+1).find(f=>Math.abs(f.hip.x-set.hip.x)>.12*px);
+    if(!next||next.t-set.t>Math.max(1.05,interval*3))continue;
+    const dir=Math.sign(next.hip.x-set.hip.x);
+    let lifted=0,hits=0,end=set;
+    for(const f of group.slice(i+1)){
+      const step=dir*(f.hip.x-end.hip.x)/px;
+      if(step<-.056||step>.7||f.t-set.t>6.5)break;
+      if(step>.026)hits++;
+      const floor=ground(f);
+      if(Number.isFinite(floor)&&!planted(f,floor)&&f.points.slice(15,17).some(p=>p.v>.4&&p.y<floor-.25*px))lifted++;
+      end=f;
+      // Stop at the outgoing edge. A last fragment of a leg can be
+      // mistaken for a new pose after the runner has already left.
+      if((dir>0?f.width-f.hip.x:f.hip.x)<.14*px)break;
+    }
+    const distance=dir*(end.hip.x-set.hip.x)/px,dt=end.t-set.t;
+    if(hits<4||lifted<2||distance<.72||dt<1.1||distance/dt>1.15)continue;
+    return {start:set.t,end:end.t,dir,kind:startPosture(before,px).kind,
+      distance,preview:set.t,slowStart:true};
+  }
+}
+
 export function suggestRun(frames,{duration,fps,limit,interval,scene={},window:win,factor=1}){
   const crowd=frames.filter(f=>f.multiple);
   const multiple=crowd.length>=2;
@@ -148,6 +182,12 @@ export function suggestRun(frames,{duration,fps,limit,interval,scene={},window:w
       }else bursts.push(pass);
     }
   }
+  if(!bursts.length&&!pan&&!multiple&&factor===1){
+    for(const group of groups){
+      const launch=slowLaunch(group,px,interval);
+      if(launch)bursts.push(launch);
+    }
+  }
   if(!bursts.length)bursts.push(...groups.flatMap(g=>legPasses(g,px,pan,interval,factor)));
   const runs=[];
   for(const [i,p] of bursts.entries()){
@@ -156,17 +196,17 @@ export function suggestRun(frames,{duration,fps,limit,interval,scene={},window:w
     const upper=Math.min(after,win?.to??duration,bursts[i+1]?(p.end+bursts[i+1].start)/2:duration);
     // Recover entry/exit when small or crouched runners temporarily disappear
     // from the pose pass. Keep the start posture and the final toe-off.
-    const short=win&&bursts.length===1&&win.end-win.start<=3.3*factor;
+    const short=!p.slowStart&&win&&bursts.length===1&&win.end-win.start<=3.3*factor;
     const start=short?Math.min(win.start,p.start):p.start;
     const end=short?Math.max(win.end,p.end):p.end;
     const lead=Math.max(interval*1.35,(p.kind==='fly'?.18:.44)*factor);
-    const tail=Math.max(.14*factor,interval);
+    const tail=p.slowStart?1/fps:Math.max(.14*factor,interval);
     const from=Math.max(lower,Math.floor((start-Math.min(lead,limit/fps*.22))*fps)/fps);
     const tailEnd=Math.ceil((end+tail)*fps)/fps;
     const wanted=upper===duration&&duration-tailEnd<1/fps?duration:Math.min(upper,tailEnd);
     const to=Math.min(wanted,from+limit/fps);
     if(to-from<.25)continue;
-    runs.push({...result,from,to,limited:wanted-to>.5/fps,distance:p.distance,tentative:p.tentative,
+    runs.push({...result,from,to,limited:wanted-to>.5/fps,distance:p.distance,tentative:p.tentative,slowStart:p.slowStart,
       kind:multiple||pan?undefined:p.kind,dir:multiple||pan?undefined:p.dir,
       preview:clamp(result.preview??p.preview,from,to-.05)});
   }

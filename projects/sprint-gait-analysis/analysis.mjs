@@ -106,6 +106,15 @@ export function findContacts(info, factor=1) {
     const b=cluster.at(-1), span=(b.t-a.t)/factor;
     if(cluster.length<(gap?3:2) || span<.032 || (b.hip-a.hip)*dir<px*.038) continue;
     const x=quantile(cluster.map(c=>c.x)),y=quantile(cluster.map(c=>c.y));
+    // At high capture rates a descending shoe can spend several frames
+    // inside the broad floor band. Keep the first settled frame when
+    // the descent is clear and a sustained plant remains after it.
+    let touch=a;
+    if(!sparse&&cluster.length>=6&&y-a.y>.018*px){
+      const settled=cluster.find((p,k)=>p.y>=y-.012*px&&
+        Math.abs(p.x-x)<.025*px&&cluster[k+1]?.y>=y-.016*px);
+      if(settled&&(b.t-settled.t)/factor>=.032)touch=settled;
+    }
     const floor=floorAt(x);
     const start=(x-a.hip)*dir/px, end=(x-b.hip)*dir/px;
     if(start<-.18 || start>.46 || end>.19 || end<-.49 || y<floor-.037*px)continue;
@@ -113,7 +122,7 @@ export function findContacts(info, factor=1) {
     const jitter=mean(cluster.map(c=>Math.abs(c.x-x)))/px;
     const score=Math.min(.17,span)+.045*mean(cluster.map(c=>c.v))-jitter-
       .6*Math.abs(y-floor)/px-.065*Math.abs(start-.15)-.035*Math.abs(end+.2);
-    options.push({t:a.t,off:b.t,x,y,side:Math.round(mean(cluster.map(c=>c.s))),score});
+    options.push({t:touch.t,off:b.t,x,y,side:Math.round(mean(cluster.map(c=>c.s))),score});
   }
   const picked=[];
   for(const c of options.sort((a,b)=>b.score-a.score)){

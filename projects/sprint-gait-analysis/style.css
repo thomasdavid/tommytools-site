@@ -92,6 +92,9 @@ footer .link{flex:none}
 #autoScan strong{font-size:1rem}
 #windowTime{font-weight:560}
 #runPick{margin-block:8px}
+#slowTiming p{margin-block:10px 6px;color:var(--ink);font-weight:550}
+#slowTiming #rateField{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#slowTiming select{width:auto;flex:1;min-width:150px}
 #frameEstimate,#autoNote,#aiPrivacy,#targetNote,#resultMeta,#profileText,#peakNote,#formNote{font-size:.8125rem}
 #targetTools{display:flex;align-items:center;gap:12px;margin:12px 0 4px;flex-wrap:wrap}
 #more{border-bottom:1px solid var(--line)}
@@ -158,6 +161,15 @@ footer .link{flex:none}
 .graph .grid{stroke:#dbe4e5;stroke-dasharray:3 3}
 .graph .peak{fill:#ffe1ce}
 .graph i{position:absolute;width:7px;height:7px;border-radius:50%;background:var(--teal);transform:translate(-50%,-50%)}
+.shinBar{
+  position:absolute;top:53px;height:5px;transform-origin:left center;
+  color:var(--teal);z-index:1;border-radius:3px;background:currentColor;
+}
+.shinBar:after{
+  content:"";position:absolute;left:-3px;top:50%;transform:translateY(-50%);width:4px;height:4px;background:var(--surface);
+  border:1.5px solid currentColor;border-radius:50%;
+}
+.shinBar:is(:hover,.current){color:var(--marker);z-index:2}
 .graph:after{content:'';position:absolute;left:var(--pos);inset-block:-5px;border-left:2px solid var(--marker);pointer-events:none}
 .graph.missing{display:flex;align-items:center;color:var(--muted);font-size:.8125rem;cursor:default}
 .graph.missing:after{display:none}
@@ -177,6 +189,28 @@ dd{font-size:.9375rem;font-weight:650}
 .speeds strong{font-size:1.375rem;letter-spacing:-.03em}
 .speeds span{color:var(--muted);font-weight:550;font-size:.875rem}
 #peakNote{margin:4px 0}
+#scaleCheck{margin-top:8px}
+#scaleCheck summary{font-size:.875rem;padding:10px 0}
+#scaleCheck p{margin:0 0 8px;line-height:1.45}
+#gates{border-top:1px solid var(--line);margin-top:12px}
+#gates p{margin-block:8px;max-width:76ch}
+#gates label{display:block;font-size:.875rem;margin-bottom:4px}
+.gateMarks{margin-block:12px;max-width:420px}
+.gateMarks>div{display:flex;flex-wrap:wrap;column-gap:12px}
+.gateMarks .link{text-decoration:underline}
+.gateFields{max-width:420px}
+#gateResults{margin-top:16px}
+#gates table{max-width:540px;font-size:.875rem;background:none;white-space:normal}
+#gates tr{cursor:default}
+#gates th,#gates td{position:static;box-shadow:none;background:none;padding:6px 4px;overflow-wrap:anywhere}
+#gates td{font-weight:550}
+#gates #gateScale{color:var(--ink);font-weight:550}
+#gateTrial input{max-width:150px}
+#gateNote{color:var(--warn)}
+@media(max-width:420px){
+  .gateMarks>div{flex-direction:column;align-items:flex-start}
+  #gates th,#gates td{font-size:.8125rem;padding-inline:2px}
+}
 #checks .sectionHead{margin-top:0;border:0}
 #checks p{line-height:1.4}
 #formNote{margin-top:4px}
@@ -389,7 +423,7 @@ dialog p{margin-bottom:8px;font-size:.9375rem}
 .shinChart #contacts button[aria-current=true]{background:var(--selected);color:var(--marker);border-color:var(--marker)}
 .shinChart #contacts strong{font-size:1rem}
 .shinChart #contacts span{font-size:.8125rem;line-height:1.25}
-.shinChart #contacts svg{position:relative;width:80px;height:46px;stroke-width:3}
+.shinChart #contacts svg{position:relative;width:80px;height:46px;stroke-width:6}
 .shinChart #contacts .perpendicular{stroke:#99aaaf;stroke-dasharray:2 4;stroke-width:1}
 .shinChart #contacts .sweep{stroke-width:1.35}
 .shinChart #contacts circle{stroke-width:1.8;fill:var(--surface)}

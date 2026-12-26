@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#122531">
   <title>Sprint Gait Analysis — Tommy Tools</title>
   <link rel="icon" href="/611e7a94-79a0-4794-a9b9-d9aaa719858f.png">
-  <link rel="stylesheet" href="style.css?v=8">
+  <link rel="stylesheet" href="style.css?v=9">
   <link rel="preload" href="../are-they-still-alive/fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
 </head>
 <body>
@@ -81,6 +81,33 @@
         </div>
         <p id="profileText"></p>
       </section>
+      <details id="gates" hidden>
+        <summary>Compare with laser gates</summary>
+        <p>Use a side view with both gates visible. Pause as the centre of the hips crosses each beam and mark that frame.</p>
+        <div class="row gateMarks">
+          <div><button id="markEntry" class="minor">Mark entry</button><button id="seeEntry" class="link" hidden></button></div>
+          <div><button id="markExit" class="minor">Mark exit</button><button id="seeExit" class="link" hidden></button></div>
+        </div>
+        <div class="row gateFields">
+          <div><label for="gateSpacing">Spacing (m)</label><input id="gateSpacing" type="number" step="any" min="0.01" inputmode="decimal"></div>
+          <div><label for="gateSeconds">Gate time (s)</label><input id="gateSeconds" type="number" step="any" min="0.001" inputmode="decimal"></div>
+        </div>
+        <p id="gateNote" role="status"></p>
+        <div id="gateResults" hidden>
+          <table aria-label="Video and laser gates over the same section">
+            <thead><tr><th scope="col">Measure</th><th scope="col">Gates</th><th scope="col">Video</th><th scope="col">Difference</th></tr></thead>
+            <tbody id="gateRows"></tbody>
+          </table>
+          <p id="gateScale"></p>
+          <div id="gateTrial">
+            <label for="multiplier">Test a multiplier from another run</label>
+            <input id="multiplier" type="number" min="0.01" step="any" inputmode="decimal" placeholder="Optional">
+            <p id="trialResult" role="status"></p>
+          </div>
+          <p>Gates can trigger on an arm or leg. This check stays on your device and in the CSV. It leaves the run estimates unchanged.</p>
+        </div>
+        <button id="clearGates" class="link">Clear gate check</button>
+      </details>
     </section>
     <aside id="panel" class="panel">
       <div id="setup">
@@ -118,6 +145,9 @@
                 <div id="frameEstimate"></div>
               </div>
               <div id="autoNote" class="muted"></div>
+              <div id="slowTiming" hidden>
+                <p id="rateNote" role="status"></p>
+              </div>
               <button id="confirmWindow" class="link" hidden>Use this section</button>
               <progress id="autoProgress" max="1" aria-label="Scanning for a sprint"></progress>
             </div>
@@ -125,9 +155,9 @@
             <div class="muted" id="targetNote">Multiple runners? Pause just before the start and select one.</div>
             <div id="fpsField" hidden><label for="fps">Frames per file second</label><input id="fps" type="number" value="30" min="10" max="480"></div>
             <details id="more"><summary id="timingLabel">Timing, camera and scale</summary>
-              <div class="row">
+              <div class="row" id="timingFields">
                 <div><label for="mode">Run type</label><select id="mode"><option value="auto">Auto-detect</option><option value="blocks">Blocks</option><option value="three">3-point</option><option value="standing">Standing</option><option value="fly">Flying</option></select></div>
-                <div><label for="factor">File plays at</label><select id="factor"><option value="1">Real time</option><option value="2">½ speed</option><option value="4">¼ speed</option><option value="8">⅛ speed</option></select></div>
+                <div id="rateField"><label for="factor">File plays at</label><select id="factor"><option value="" hidden disabled>Choose file speed</option><option value="1" selected>Real time</option><option value="2">½ speed</option><option value="4">¼ speed</option><option value="8">⅛ speed</option></select></div>
               </div>
               <label for="cameraMode">Camera</label><select id="cameraMode"><option value="auto">Auto-detect</option><option value="static">Fixed camera</option><option value="handheld">Handheld</option><option value="broadcast">Broadcast / pan</option></select>
               <p>Keep a short pause before a start. Set the limits at the playhead or type the times in file seconds.</p>
@@ -159,6 +189,12 @@
         </dl>
         <button id="goPeak" class="link" hidden></button><p id="peakNote"></p>
         <dl id="distances"></dl>
+        <details id="scaleCheck">
+          <summary id="scaleTitle">Speed and distance checks</summary>
+          <p id="scaleSource"></p>
+          <p id="scaleComparison"></p>
+          <p id="scaleLimit"></p>
+        </details>
         <section id="checks">
           <div class="line sectionHead"><h3>Form checks</h3><select id="formStep" aria-label="Review form at landing"></select></div>
           <p id="formNote"></p>
@@ -252,8 +288,11 @@
   <h2 id="methodTitle">How it works</h2><p>The device samples small previews across the recording, then checks likely sprints with MediaPipe. The highlight includes a short margin for the set position and last step. If several runs appear, choose one and preview it. Only the selected section gets frame-by-frame tracking. The end marks the visible effort and may differ from a finish line.</p>
   <p>Mediabunny reads frame timestamps. If the browser needs help playing a short HEVC video, FFmpeg converts a temporary copy locally. These tools download from jsDelivr and Google.</p>
   <h3>AI analysis</h3><p>Automatic analysis sends your height, measurements, start type and recording quality indicators to OpenAI through Tommy Tools when the results are ready and after corrections. Turn it off before analysis to keep those data on this device. The video and filename stay local. Only the optional visual check sends cropped frames.</p>
-  <h3>Camera and timing</h3><p>The scan estimates camera motion from the background. Fixed shots use the original positions. For small handheld movements, the tool aligns positions to the first frame while the overlay follows the original video. Zooms, cuts, sustained pans and unreliable alignment can prevent distance measurements. Check the suggested camera and run type under Timing, camera and scale. Timing assumes normal playback unless you choose a slow-motion factor.</p>
+  <h3>Camera and timing</h3><p>The scan estimates camera motion from the background. Fixed shots use the original positions. For small handheld movements, the tool aligns positions to the first frame while the overlay follows the original video. Zooms, cuts, sustained pans and unreliable alignment can prevent distance measurements. Check the suggested camera and run type under Timing, camera and scale.</p>
+  <h3>Slow motion</h3><p>Some exported starts look slow even at 30 fps. A full-length audio edit can suggest a playback speed. Check the file speed against the original before analysing. For clips with speed changes, trim to one constant speed. The player’s review speed only affects playback.</p>
+  <h3>Laser gates</h3><p>Compare the same section on video and the gate timer. Video distance uses the horizontal movement of the hips and the height scale. Average speed divides each distance by its own elapsed time. The multiplier is gate spacing divided by video distance. Use several similar runs to estimate a correction and test it on separate runs. A gate split cannot verify peak speed.</p>
   <h3>Height and distance</h3><p>Automatic scale estimates standing height in pixels across frames using ear, shoulder, hip, knee and ankle distances, with 11% allowed for the crown and feet. This is an experimental proportion. A standing reference overrides it. Both methods assume constant depth and a level, side-on camera. A 3% scale error changes estimated distances and speeds by 3%.</p>
+  <p>The scale check compares the middle 80% of estimated heights and the average speeds from shoes and hips over matching intervals. Both speeds use the same height. A consistent scale can still be wrong. To check absolute speed, compare the same section of the same run with timing gates. Compare the fastest half-second with radar over that same half-second.</p>
   <h3>Steps and strides</h3><p>Low, nearly stationary shoe positions suggest contacts. Review the first and last visible contact frames. To correct an angle, choose a step and mark the ankle and knee, or hips and shoulders, on that frame. A step runs between consecutive opposite-foot landings. A stride covers two steps. Average speed equals total valid step distance divided by total valid step time. Gaps and implausible intervals are excluded. The initial push is separate. In broadcast mode, mark landings by hand for cadence. Automatic contact detection assumes a fixed camera.</p>
   <h3>Angles and acceleration</h3><p>All angles are two-dimensional. Projection estimates the direction of hip travel around push-off, or early movement if push-off is unclear. Push angle uses ankle to hip. Both use the forward horizontal. A local fit over roughly 0.22 s smooths hip velocity, then a 0.31 s window estimates acceleration. Position errors are amplified by differentiation.</p>
   <h3>Top speed</h3><p>Top speed is the fastest complete 0.5 seconds of estimated hip speed in this clip. The average weights samples by time and skips gaps. A short clip can miss your true maximum. Changes in scale, repeated frames and uncertain timestamps can hide the estimate. The speed selector changes the overlay, plot and step table. One m/s equals 3.6 km/h.</p>
@@ -271,5 +310,5 @@
   <span aria-hidden="true">+</span>
   <div><p role="status"></p><button class="primary">Use measurement</button><button class="minor">Cancel</button></div>
 </div>
-<script type="module" src="app.mjs?v=8"></script>
+<script type="module" src="app.mjs?v=9"></script>
 </body></html>

@@ -1,5 +1,6 @@
 import {Focus,Scene,MovingCrop} from './tracking.mjs?v=5';
-import {suggestRun,sweepTimes,activityWindows,planChecks} from './prescan.mjs?v=5';
+import {suggestRun,sweepTimes,activityWindows,planChecks} from './prescan.mjs?v=9';
+import {playbackHint} from './playback.mjs?v=9';
 // Files are decoded locally. Only the pinned decoder, model and WASM are downloaded.
 const MP='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304';
 const MODEL='https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
@@ -40,6 +41,7 @@ function convertHevc(file,notify,signal){
   });
 }
 export async function readClip(file,video,notify=()=>{},signal,converted=false) {
+  const hint=converted?undefined:playbackHint(file);
   const ready=waitVideo(video,'loadeddata',24000).catch(e=>e);
   const src=URL.createObjectURL(file);
   video.src=src;
@@ -69,6 +71,7 @@ export async function readClip(file,video,notify=()=>{},signal,converted=false) 
         const copy=await convertHevc(file,notify,signal);
         signal?.throwIfAborted();
         const decoded=await readClip(copy,video,notify,signal,true);
+        decoded.playbackHint=await hint;
         if(Math.abs(decoded.duration-duration)>.6/info.fps || Math.abs(decoded.fps-info.fps)>.01*info.fps){
           decoded.input?.dispose();
           throw Error('Could not preserve the frame timing. Try the original video in Safari.');
@@ -88,6 +91,7 @@ export async function readClip(file,video,notify=()=>{},signal,converted=false) 
     }
   }
   info.converted=converted;
+  info.playbackHint=await hint;
   info.unknown=!(info.fps>5 && info.fps<1001);
   if(info.unknown)info.fps=30;
   info.duration=video.duration;
@@ -304,8 +308,13 @@ export async function scanVideo(info,video,progress,signal,prepared,factor=1){
       progress(.35+.65*(i+1)/times.length,'Checking sprint starts and ends…');
       await new Promise(resolve=>setTimeout(resolve,0));
     }
-    const results=checks.flat().map(({window,scene,frames})=>suggestRun(frames,{window,duration,fps,
-      limit:frameLimit,interval:window.interval,scene:scene.result(frames.length*2),factor}));
+    const results=checks.flat().map(({window,scene,frames})=>{
+      const options={window,duration,fps,limit:frameLimit,interval:window.interval,scene:scene.result(frames.length*2),factor};
+      const found=suggestRun(frames,options);
+      if(found.runs?.length||factor!==1||!info.playbackHint)return found;
+      // Reuse the poses for edited files without a visible crouching start.
+      return suggestRun(frames,{...options,factor:info.playbackHint});
+    });
     const runs=results.flatMap(r=>r.runs||[]);
     if(!runs.length)return results.find(r=>r.multiple)??results[0];
     const best=runs.reduce((a,b)=>a.distance>=b.distance?a:b);
